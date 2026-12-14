@@ -1,0 +1,406 @@
+/* The PS1 port's answers to the game's port functions (the decompilation's include/port.h): stopping with a message,
+ * memory, the cartridge (from the disc), the resources, the overlays, and the port's settings. docs/PS1.md explains the
+ * whole PS1 build; src/psx/sdk.c has the N64 system library's stand-ins and src/psx/gfx.c the drawing.
+ *
+ * The PS1 keeps the N64's memory map (tools/psx/game_vars_psx.py): every game variable is at its N64 address, so a
+ * pointer the game stores in a 4-byte field is the pointer itself, as on the N64, and port.h's handles need no table. */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <psxapi.h>
+#include <psxcd.h>
+#include <psxgpu.h>
+
+#include "psx.h"
+
+/* ---- Stopping with a message ----
+ * The message goes to the TTY (an emulator's log) and onto the screen, and the program stops there. */
+_Noreturn void port_fatal(const char *fmt, ...) {
+    static char message[256];
+    va_list args;
+
+    va_start(args, fmt);
+    vsnprintf(message, sizeof(message), fmt, args);
+    va_end(args);
+    printf("Turnbuckle Dive stopped: %s\n", message);
+    psx_gfx_show_message("Turnbuckle Dive stopped", message);
+    for (;;) {
+    }
+}
+
+/* ---- The N64 boot state the game reads (the PC port's tools/game_vars.py, PORT) ----
+ * osTvType: 1, NTSC, the only region of the supported ROM. rspbootTextStart: the RSP's boot code, whose address the
+ * game only puts into its graphics tasks. */
+int32_t osTvType = 1;
+uint8_t rspbootTextStart[0xD0];
+
+/* ---- Handles ----
+ * port.h's PTR_TO_SLOT and SLOT_TO_PTR: on the PS1 a pointer is 32 bits, as on the N64, so the handle is the address
+ * itself, which is what the N64's macros give. */
+uint32_t port_ptr_to_slot(void *p) {
+    return (uint32_t)p;
+}
+
+void *port_slot_to_ptr(uint32_t slot) {
+    return (void *)slot;
+}
+
+/* ---- The game's heap ----
+ * The N64 gives the game 2 MiB of heap at 0x801F0000 (allocateHeap); the PS1 has 2 MiB of RAM in all. The game's
+ * heap here is every range of RAM that neither the game's sections (at their N64 addresses), the program, its stack
+ * nor the SDK's own small heap use (psx_heap_init, from main.c). It is a first-fit list of free blocks, each with an
+ * 8-byte header {size, magic}; freed blocks are merged with free neighbours. Blocks are 16-byte units and are handed
+ * out zeroed, as port.h asks. The highest use is kept, for the memory line of the developer overlay. */
+typedef struct Block {
+    uint32_t size;  /* bytes, header included; bit 0 set while the block is in use */
+    uint32_t magic; /* HEAP_MAGIC: a check against a bad free */
+    struct Block *next_free;
+} Block;
+#define HEAP_MAGIC 0x54444850u /* "TDHP" */
+#define HEADER 16u             /* a block's header, rounded up to the game's 16-byte units */
+
+static Block *g_free;
+static uint32_t g_heap_total, g_heap_used, g_heap_peak;
+
+static void heap_add(void *start, void *end) {
+    uintptr_t lo = ((uintptr_t)start + 15) & ~(uintptr_t)15;
+    uintptr_t hi = (uintptr_t)end & ~(uintptr_t)15;
+    Block *b;
+    Block **at;
+
+    if (hi <= lo + 64) {
+        return;
+    }
+    b = (Block *)lo;
+    b->size = (uint32_t)(hi - lo);
+    b->magic = HEAP_MAGIC;
+    /* keep the free list in address order, so neighbours can be merged */
+    for (at = &g_free; *at != NULL && *at < b; at = &(*at)->next_free) {
+    }
+    b->next_free = *at;
+    *at = b;
+    g_heap_total += b->size;
+}
+
+void psx_heap_init(const PsxRange *ranges, int count) {
+    int i;
+
+    for (i = 0; i < count; i++) {
+        heap_add(ranges[i].start, ranges[i].end);
+    }
+}
+
+void *port_heap_alloc(uint32_t bytes) {
+    uint32_t need = ((bytes + 15) & ~15u) + HEADER;
+    Block **at;
+
+    if (bytes == 0) {
+        need = HEADER + 16;
+    }
+    for (at = &g_free; *at != NULL; at = &(*at)->next_free) {
+        Block *b = *at;
+
+        if (b->size >= need) {
+            if (b->size - need >= HEADER + 64) {
+                /* split: the front stays free, the back is handed out */
+                Block *taken = (Block *)((uint8_t *)b + b->size - need);
+
+                b->size -= need;
+                taken->size = need;
+                b = taken;
+            } else {
+                *at = b->next_free;
+            }
+            b->magic = HEAP_MAGIC;
+            g_heap_used += b->size;
+            if (g_heap_used > g_heap_peak) {
+                g_heap_peak = g_heap_used;
+            }
+            b->size |= 1;
+            memset((uint8_t *)b + HEADER, 0, (b->size & ~1u) - HEADER);
+            return (uint8_t *)b + HEADER;
+        }
+    }
+    port_fatal("allocateHeap: no memory for 0x%X bytes (heap 0x%X, in use 0x%X)", (unsigned)bytes,
+               (unsigned)g_heap_total, (unsigned)g_heap_used);
+}
+
+void port_heap_free(void *p) {
+    Block *b = (Block *)((uint8_t *)p - HEADER);
+    Block **at;
+    Block *prev = NULL;
+
+    if (p == NULL) {
+        return;
+    }
+    if (b->magic != HEAP_MAGIC || !(b->size & 1)) {
+        port_fatal("releaseHeapBlock: %p is not a block in use", p);
+    }
+    b->size &= ~1u;
+    g_heap_used -= b->size;
+    for (at = &g_free; *at != NULL && *at < b; at = &(*at)->next_free) {
+        prev = *at;
+    }
+    b->next_free = *at;
+    *at = b;
+    /* merge with the next block, then with the previous one, when they touch */
+    if (b->next_free != NULL && (uint8_t *)b + b->size == (uint8_t *)b->next_free) {
+        b->size += b->next_free->size;
+        b->next_free = b->next_free->next_free;
+    }
+    if (prev != NULL && (uint8_t *)prev + prev->size == (uint8_t *)b) {
+        prev->size += b->size;
+        prev->next_free = b->next_free;
+    }
+}
+
+void psx_heap_stats(uint32_t *total, uint32_t *used, uint32_t *peak) {
+    *total = g_heap_total;
+    *used = g_heap_used;
+    *peak = g_heap_peak;
+}
+
+/* ---- The cartridge, from the disc ----
+ * The disc holds the player's ROM as ROM.BIN (tools/psx/make_disc.py), so a ROM offset is a byte of that file.
+ * port_rom_read reads whole 2048-byte sectors: the sectors a read covers whole go straight to dst when it is 4-byte
+ * aligned; the first and last, when partly covered, come through a small cache of sectors, which also serves the many
+ * small reads the game makes of the same places (the resource table, the animation streams). */
+#define SECTOR 2048u
+#define CACHE_LINES 8
+
+static int g_rom_lba;
+static uint32_t g_rom_size;
+static struct {
+    int32_t sector; /* the file's sector it holds, or -1 */
+    uint32_t used;  /* for replacing the least recently used */
+    uint32_t data[SECTOR / 4];
+} g_cache[CACHE_LINES];
+static uint32_t g_cache_clock;
+
+static void cd_read(uint32_t sector, uint32_t count, void *dst) {
+    CdlLOC loc;
+    int tries;
+
+    for (tries = 0; tries < 8; tries++) {
+        CdIntToPos(g_rom_lba + (int)sector, &loc);
+        CdControl(CdlSetloc, &loc, NULL);
+        if (CdRead((int)count, (uint32_t *)dst, CdlModeSpeed) && CdReadSync(0, NULL) == 0) {
+            return;
+        }
+    }
+    port_fatal("the disc could not be read at sector %u of ROM.BIN", (unsigned)sector);
+}
+
+static const uint8_t *cached_sector(uint32_t sector) {
+    int i, oldest = 0;
+
+    for (i = 0; i < CACHE_LINES; i++) {
+        if (g_cache[i].sector == (int32_t)sector) {
+            g_cache[i].used = ++g_cache_clock;
+            return (const uint8_t *)g_cache[i].data;
+        }
+        if (g_cache[i].used < g_cache[oldest].used) {
+            oldest = i;
+        }
+    }
+    cd_read(sector, 1, g_cache[oldest].data);
+    g_cache[oldest].sector = (int32_t)sector;
+    g_cache[oldest].used = ++g_cache_clock;
+    return (const uint8_t *)g_cache[oldest].data;
+}
+
+void psx_rom_open(void) {
+    CdlFILE file;
+    int i;
+
+    if (CdSearchFile(&file, "\\ROM.BIN;1") == NULL) {
+        port_fatal("the disc has no ROM.BIN: build it with tools/psx/make_disc.py from your ROM");
+    }
+    g_rom_lba = CdPosToInt(&file.pos);
+    g_rom_size = file.size;
+    for (i = 0; i < CACHE_LINES; i++) {
+        g_cache[i].sector = -1;
+    }
+}
+
+void port_rom_read(void *dst, uint32_t src, uint32_t size) {
+    uint8_t *out = dst;
+
+    if (src > g_rom_size || size > g_rom_size - src) {
+        port_fatal("port_rom_read: 0x%X bytes at 0x%X, outside the ROM's 0x%X", (unsigned)size, (unsigned)src,
+                   (unsigned)g_rom_size);
+    }
+    while (size > 0) {
+        uint32_t sector = src / SECTOR;
+        uint32_t at = src % SECTOR;
+
+        if (at == 0 && size >= SECTOR && ((uintptr_t)out & 3) == 0) {
+            uint32_t whole = size / SECTOR;
+
+            cd_read(sector, whole, out);
+            out += whole * SECTOR;
+            src += whole * SECTOR;
+            size -= whole * SECTOR;
+        } else {
+            uint32_t n = SECTOR - at < size ? SECTOR - at : size;
+
+            memcpy(out, cached_sector(sector) + at, n);
+            out += n;
+            src += n;
+            size -= n;
+        }
+    }
+}
+
+/* Reads a whole file of the disc to dst (the overlays' data, tools/psx/game_vars_psx.py). */
+void psx_read_file(const char *name, void *dst, uint32_t size) {
+    CdlFILE file;
+    char path[32];
+
+    snprintf(path, sizeof(path), "\\%s;1", name);
+    if (CdSearchFile(&file, path) == NULL) {
+        port_fatal("the disc has no %s: build it again with tools/psx/make_disc.py", name);
+    }
+    if ((uint32_t)file.size != size) {
+        port_fatal("%s has %u bytes, not %u: the disc was built for another version of the program", name,
+                   (unsigned)file.size, (unsigned)size);
+    }
+    CdControl(CdlSetloc, &file.pos, NULL);
+    /* whole sectors through the cache's first line for the tail, to write no byte past dst + size */
+    if (size >= SECTOR) {
+        if (!CdRead((int)(size / SECTOR), (uint32_t *)dst, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
+            port_fatal("the disc could not be read: %s", name);
+        }
+    }
+    if (size % SECTOR != 0) {
+        CdlLOC loc;
+
+        CdIntToPos(CdPosToInt(&file.pos) + (int)(size / SECTOR), &loc);
+        CdControl(CdlSetloc, &loc, NULL);
+        if (!CdRead(1, g_cache[0].data, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
+            port_fatal("the disc could not be read: %s", name);
+        }
+        g_cache[0].sector = -1;
+        memcpy((uint8_t *)dst + size / SECTOR * SECTOR, g_cache[0].data, size % SECTOR);
+    }
+}
+
+/* ---- Resources ----
+ * The game loads a resource with func_80003684, which reads the ROM (port_rom_read) and unpacks it itself; the PS1 has
+ * no archive of unpacked resources, so port_res_read always answers "read the ROM". port_res_loaded turns each
+ * resource into the PS1's byte order where the game reads it as integers: the PC port's res_convert, which is the same
+ * on any little-endian machine. */
+void res_convert(uint32_t id, void *buf, int32_t size);
+
+int32_t port_res_read(uint32_t id, void *buf, int32_t size) {
+    (void)id;
+    (void)buf;
+    (void)size;
+    return 0;
+}
+
+void port_res_loaded(uint32_t id, void *buf, int32_t size) {
+    if (id < 1 || id > PSX_RES_COUNT) {
+        port_fatal("port_res_loaded: resource id 0x%X is outside 1..0x%X", (unsigned)id, PSX_RES_COUNT);
+    }
+    res_convert(id, buf, size);
+}
+
+/* ---- Overlays ----
+ * The game's boot loop loads overlay 1 (the menus) or 2 (the match) with func_80000700. Both overlays' code is in the
+ * program; loading one reads its data section, ready for the PS1, from the disc to its N64 address and zeroes its BSS.
+ * The data sections are written by tools/psx/game_vars_psx.py from the player's ROM. */
+static const struct {
+    uint32_t rom_lo, rom_hi;  /* the overlay's range of the ROM, as the overlay table names it */
+    uint32_t data, data_end;  /* its data section */
+    uint32_t bss_end;         /* the end of its BSS, which follows its data */
+    const char *file;
+} g_overlays[3] = {
+    { 0, 0, 0x8002BE30, 0x8003BAD0, 0x8007FCE0, "MAIN.DAT" },
+    { 0x3C770, 0x834A0, 0x800C5AD0, 0x800D6D30, 0x800EA350, "OVL1.DAT" },
+    { 0x834A0, 0xDAC50, 0x800E2B10, 0x800E77B0, 0x800FAFA0, "OVL2.DAT" },
+};
+static int g_overlay;
+
+void psx_load_section(int overlay) {
+    uint8_t *data = (uint8_t *)g_overlays[overlay].data;
+    uint32_t size = g_overlays[overlay].data_end - g_overlays[overlay].data;
+
+    psx_read_file(g_overlays[overlay].file, data, size);
+    memset(data + size, 0, g_overlays[overlay].bss_end - g_overlays[overlay].data_end);
+}
+
+int32_t port_overlay_of(uint32_t rom_start, uint32_t rom_end) {
+    int i;
+
+    for (i = 1; i <= 2; i++) {
+        if (rom_start <= g_overlays[i].rom_lo && g_overlays[i].rom_lo < rom_end) {
+            return i;
+        }
+    }
+    port_fatal("port_overlay_of: the ROM range 0x%X to 0x%X holds no overlay", (unsigned)rom_start,
+               (unsigned)rom_end);
+}
+
+void port_overlay_load(int32_t overlay) {
+    if (overlay != 1 && overlay != 2) {
+        port_fatal("port_overlay_load: no overlay %d", (int)overlay);
+    }
+    g_overlay = overlay;
+    psx_load_section(overlay);
+}
+
+int psx_overlay(void) {
+    return g_overlay;
+}
+
+/* ---- The port's settings and its Extra Characters ----
+ * The PS1 port has no settings window yet: every setting is the original game's. */
+int32_t port_championship_matches(void) {
+    return 9;
+}
+
+int32_t port_cruiserweight_all_groups(void) {
+    return 0;
+}
+
+int32_t port_costume_ramp(uint16_t character, int32_t channel, uint16_t *ramp) {
+    (void)character;
+    (void)channel;
+    (void)ramp;
+    return 0; /* no colour of the player's own: the game's table */
+}
+
+void port_anim_started(int32_t slot, int16_t anim, int16_t previous, int32_t mode) {
+    (void)slot;
+    (void)anim;
+    (void)previous;
+    (void)mode;
+}
+
+void port_song_asked(int32_t song) {
+    (void)song;
+}
+
+/* Extra Characters is off: no character of the port's on any page. */
+int32_t port_extra_number(int32_t i) {
+    (void)i;
+    return 0;
+}
+
+int32_t port_moves_from(int32_t id) {
+    (void)id;
+    return 0;
+}
+
+void port_extra_costumes_changed(int32_t id) {
+    (void)id;
+}
+
+void port_costume_memory_built(void) {
+}
+
+void port_titles_loaded(void) {
+}

@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
 
+# The PlayStation build (the "psx" preset) is a project of its own, for another CPU: psx/CMakeLists.txt.
+option(TD_PSX "Build the PlayStation port instead of the PC one (docs/PS1.md); needs psx/toolchain.cmake" OFF)
+if(TD_PSX)
+    include(${CMAKE_CURRENT_LIST_DIR}/psx/CMakeLists.txt)
+    return()
+endif()
+
 project(turnbuckle-dive
     VERSION 0.2.3
     DESCRIPTION "PC port of WCW/nWo Revenge built on LibUltraShip"

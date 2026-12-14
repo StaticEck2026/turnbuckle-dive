@@ -135,6 +135,19 @@
                 "CMAKE_C_COMPILER": "clang-cl",
                 "CMAKE_CXX_COMPILER": "clang-cl"
             }
+        },
+        {
+            "name": "psx",
+            "displayName": "PlayStation",
+            "description": "The PS1 build: mipsel GCC and PSn00bSDK (docs/PS1.md)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/psx",
+            "toolchainFile": "${sourceDir}/psx/toolchain.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "TD_DECOMP_DIR": "${sourceDir}/../source",
+                "TD_PSX": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -169,6 +182,10 @@
         {
             "name": "windows-clang-relwithdebinfo",
             "configurePreset": "windows-clang-relwithdebinfo"
+        },
+        {
+            "name": "psx",
+            "configurePreset": "psx"
         }
     ],
     "testPresets": [

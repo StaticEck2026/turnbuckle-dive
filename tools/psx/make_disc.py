@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""make_disc.py: builds the PS1 disc image of Turnbuckle Dive from your ROM (docs/PS1.md, "The disc").
+
+    make_disc.py --rom ROM.z64 --elf turnbuckle-dive.elf --map source/port/game_vars.tsv --out DIR
+                 [--sdk /opt/psn00bsdk] [--nm mipsel-linux-gnu-nm]
+
+It writes DIR/turnbuckle-dive.bin and DIR/turnbuckle-dive.cue, which an emulator or an optical drive emulator plays.
+The disc holds:
+
+- TDIVE.EXE: the program (the ELF, turned into a PS-EXE: elf_to_exe below);
+- SYSTEM.CNF: what the BIOS starts;
+- MAIN.DAT, OVL1.DAT, OVL2.DAT: the game's data sections of main and of its two overlays, ready for the PS1
+  (tools/psx/game_vars_psx.py, "images");
+- ROM.BIN: your ROM, which the program reads the game's resources from, as the N64 reads its cartridge.
+
+The disc holds the game's data, so it is yours alone: build it on your own machine, from your own ROM, and never share
+it or commit it. This repository holds no byte of the game.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROM_SHA1 = "e1711a2511394b9357b5f1ac8ca5cc17bd674836"  # the one supported ROM, as the PC port's
+
+SYSTEM_CNF = "BOOT=cdrom:\\TDIVE.EXE;1\r\nTCB=4\r\nEVENT=10\r\nSTACK=801FFFF0\r\n"
+
+ISO_XML = """<?xml version="1.0" encoding="utf-8"?>
+<iso_project image_name="{image}" cue_sheet="{cue}">
+  <track type="data">
+    <identifiers system="PLAYSTATION" application="PLAYSTATION" volume="TURNBUCKLE_DIVE"
+      volume_set="TURNBUCKLE_DIVE" publisher="TURNBUCKLE DIVE" data_preparer="TURNBUCKLE DIVE MAKE_DISC"
+      copyright="README.TXT;1" />
+    <directory_tree>
+      <file name="SYSTEM.CNF" type="data" source="{dir}/SYSTEM.CNF" />
+      <file name="TDIVE.EXE" type="data" source="{dir}/TDIVE.EXE" />
+      <file name="MAIN.DAT" type="data" source="{dir}/MAIN.DAT" />
+      <file name="OVL1.DAT" type="data" source="{dir}/OVL1.DAT" />
+      <file name="OVL2.DAT" type="data" source="{dir}/OVL2.DAT" />
+      <file name="ROM.BIN" type="data" source="{dir}/ROM.BIN" />
+      <dummy sectors="1024" />
+    </directory_tree>
+  </track>
+</iso_project>
+"""
+
+
+def run(cmd):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"make_disc.py: {' '.join(str(c) for c in cmd)} failed:\n{r.stdout}{r.stderr}")
+    return r.stdout
+
+
+def elf_to_exe(elf: bytes) -> bytes:
+    """A PS-EXE from a 32-bit little-endian MIPS ELF: a 2048-byte header, then the image of its loadable segments from
+    the lowest address, padded to whole CD sectors. Only PT_LOAD segments count (PSn00bSDK's elf2x also takes the
+    GNU_STACK header, at address 0, as part of the program)."""
+    if elf[:4] != b"\x7fELF" or elf[4] != 1 or elf[5] != 1:
+        sys.exit("make_disc.py: the program is not a 32-bit little-endian ELF")
+    entry, phoff = struct.unpack_from("<II", elf, 0x18)
+    phentsize, phnum = struct.unpack_from("<HH", elf, 0x2A)
+    loads = []
+    for i in range(phnum):
+        p_type, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz = struct.unpack_from("<6I", elf, phoff + i * phentsize)
+        if p_type == 1 and p_memsz:
+            loads.append((p_vaddr, elf[p_offset:p_offset + p_filesz]))
+    if not loads:
+        sys.exit("make_disc.py: the program has no loadable segment")
+    lo = min(a for a, _ in loads)
+    hi = max(a + len(d) for a, d in loads)
+    image = bytearray((hi - lo + 2047) // 2048 * 2048)
+    for a, d in loads:
+        image[a - lo:a - lo + len(d)] = d
+    head = bytearray(2048)
+    head[0:8] = b"PS-X EXE"
+    struct.pack_into("<IIIIIIIIII", head, 0x10, entry, 0, lo, len(image), 0, 0, 0, 0, 0x801FFFF0, 0)
+    head[0x4C:0x4C + 32] = b"Turnbuckle Dive (PS1 port)".ljust(32, b"\0")  # free text; the BIOS does not read it
+    return bytes(head) + bytes(image)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--rom", required=True, type=Path)
+    ap.add_argument("--elf", required=True, type=Path)
+    ap.add_argument("--map", required=True, type=Path, help="the decompilation's port/game_vars.tsv")
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--sdk", type=Path, default=Path("/opt/psn00bsdk"), help="PSn00bSDK's install folder")
+    ap.add_argument("--nm", default="mipsel-linux-gnu-nm")
+    args = ap.parse_args()
+
+    rom = args.rom.read_bytes()
+    if hashlib.sha1(rom).hexdigest() != ROM_SHA1:
+        sys.exit(f"make_disc.py: {args.rom} is not the supported ROM (SHA-1 {ROM_SHA1}); a .v64 or .n64 copy must be "
+                 "turned into .z64 byte order first")
+    out = args.out
+    files = out / "disc"
+    files.mkdir(parents=True, exist_ok=True)
+
+    (files / "symbols.txt").write_text(run([args.nm, args.elf]))
+    run([sys.executable, HERE / "game_vars_psx.py", "images", args.map, args.rom, files / "symbols.txt", files])
+    (files / "TDIVE.EXE").write_bytes(elf_to_exe(args.elf.read_bytes()))
+    (files / "SYSTEM.CNF").write_bytes(SYSTEM_CNF.encode())
+    rom_bin = files / "ROM.BIN"
+    if not rom_bin.exists() or rom_bin.stat().st_size != len(rom) or rom_bin.read_bytes() != rom:
+        shutil.copyfile(args.rom, rom_bin)
+    xml = out / "disc.xml"
+    xml.write_text(ISO_XML.format(image=out / "turnbuckle-dive.bin", cue=out / "turnbuckle-dive.cue",
+                                  dir=files.resolve()))
+    run([args.sdk / "bin" / "mkpsxiso", "-y", "-q", xml])
+    print(f"make_disc.py: wrote {out / 'turnbuckle-dive.bin'} and {out / 'turnbuckle-dive.cue'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

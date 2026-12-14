@@ -1,0 +1,530 @@
+diff --git a/src/code_80090000/emitSpriteCommand.c b/src/code_80090000/emitSpriteCommand.c
+index f9fd468..e5f81bc 100644
+--- a/src/code_80090000/emitSpriteCommand.c
++++ b/src/code_80090000/emitSpriteCommand.c
+@@ -13,7 +13,7 @@
+  * the picture's address, at +4 on the N64, is the entry's allocation at +8, and the sizes at +0xC, +0xE and +0x10 are
+  * reserved's +4, +6 and +8, as the assert checks. The N64 copies the cursor through a two-word packet on its stack;
+  * on PC the one cursor g does the same. */
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 s0C; s16 s0E; s16 s10; } Spr985;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 s0C; s16 s0E; s16 s10; } Spr985;
+ _Static_assert(offsetof(Spr985, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(Spr985, s0C) == offsetof(Nw2ResourceEntryHashed, reserved) + 4 &&
+                    offsetof(Spr985, s0E) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+diff --git a/src/code_80090000/emitTiledSprite98060.c b/src/code_80090000/emitTiledSprite98060.c
+index be426e5..726ec9d 100644
+--- a/src/code_80090000/emitTiledSprite98060.c
++++ b/src/code_80090000/emitTiledSprite98060.c
+@@ -38,7 +38,7 @@ void buildTiledTextureDisplayList(Gfx **, void *, s32, s32, s32, s32, s32, s32,
+ extern u8 D_800C95F0[];
+ extern u8 D_800C95B8[];
+ extern u8 D_800C9620[];
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 s0C; s16 s0E; s16 s10; } Spr98;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 s0C; s16 s0E; s16 s10; } Spr98;
+ _Static_assert(offsetof(Spr98, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(Spr98, s0C) == offsetof(Nw2ResourceEntryHashed, reserved) + 4 &&
+                    offsetof(Spr98, s0E) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+diff --git a/src/code_80090000/func_800900C0.c b/src/code_80090000/func_800900C0.c
+index 07c38b3..89b6995 100644
+--- a/src/code_80090000/func_800900C0.c
++++ b/src/code_80090000/func_800900C0.c
+@@ -42,7 +42,7 @@ typedef struct { u32 w0, w1; } Gx;
+  * bank (func_80090384 points the object's display list at one of them), then the effect's fields from +0x160. Each
+  * list has 0x40 bytes of room and gets 4 commands: 0x20 bytes of the N64's 8-byte commands, exactly 0x40 bytes of
+  * 16-byte Gfx on PC, so the record keeps its layout. */
+-_Static_assert(0x120 + 4 * sizeof(Gx) == 0x160, "two lists of 4 Gfx fit between +0xE0 and +0x160 of a 0x178-byte record");
++_Static_assert(0x120 + 4 * sizeof(Gx) <= 0x160, "two lists of 4 Gfx fit between +0xE0 and +0x160 of a 0x178-byte record");
+ void func_800900C0(void *arg0) {
+     Nw2SceneObj *p;
+     u8 *q;
+diff --git a/src/code_80090000/func_800953F4.c b/src/code_80090000/func_800953F4.c
+index 8db6fa3..b8bed16 100644
+--- a/src/code_80090000/func_800953F4.c
++++ b/src/code_80090000/func_800953F4.c
+@@ -14,9 +14,9 @@ typedef Gfx NwGfx;
+  * +0xC, +0xE and +0x10. On PC the entry is common.h's Nw2ResourceEntryHashed, so Obj953 follows it, with the texture
+  * as a pointer. */
+ typedef struct {
+-    u8 pad0[8];
++    u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)];
+     void *f4;
+-    u8 pad10[4];
++    u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)];
+     u16 fC;
+     s16 fE;
+     s16 f10;
+diff --git a/src/code_80090000/func_800A0420.c b/src/code_80090000/func_800A0420.c
+index f16882d..d6b8383 100644
+--- a/src/code_80090000/func_800A0420.c
++++ b/src/code_80090000/func_800A0420.c
+@@ -34,7 +34,7 @@ typedef struct {
+     u8 pad30[0x68 - 0x28];
+     Nw2SceneObj obj;
+ } Obj0420;
+-_Static_assert(offsetof(Obj0420, def) == 0x28 && offsetof(Obj0420, obj) == 0x70,
++_Static_assert(offsetof(Obj0420, def) == offsetof(Nw2MenuEl, def) && offsetof(Obj0420, obj) == offsetof(Nw2MenuEl, obj),
+                "Obj0420 must place the scene object after the 8-byte def");
+ #else
+ typedef struct {
+diff --git a/src/code_80090000/func_800A0750.c b/src/code_80090000/func_800A0750.c
+index c1e7548..f7c31d7 100644
+--- a/src/code_80090000/func_800A0750.c
++++ b/src/code_80090000/func_800A0750.c
+@@ -35,7 +35,7 @@ typedef struct El {
+     u16 f20;
+     s16 f22;
+     Def *def;
+-    u8 pad30[offsetof(Nw2MenuEl, parent) - 0x30];
++    u8 pad30[offsetof(Nw2MenuEl, parent) - offsetof(Nw2MenuEl, def) - sizeof(void *)];
+     struct El *parent;
+ } El;
+ _Static_assert(offsetof(El, f8) == offsetof(Nw2MenuEl, f8) && offsetof(El, fA) == offsetof(Nw2MenuEl, fA) &&
+@@ -80,7 +80,7 @@ typedef struct {
+     s16 f10;
+     s16 f12;
+     El *el;
+-    u8 pad20[sizeof(Nw2Menu) - 0x20];
++    u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)];
+ } Menu;
+ _Static_assert(offsetof(Menu, fC) == offsetof(Nw2Menu, fC) && offsetof(Menu, f12) == offsetof(Nw2Menu, f12) &&
+                    offsetof(Menu, el) == offsetof(Nw2Menu, el) && sizeof(Menu) == sizeof(Nw2Menu),
+diff --git a/src/code_80090000/func_800A171C.c b/src/code_80090000/func_800A171C.c
+index b30f9ad..8263fd3 100644
+--- a/src/code_80090000/func_800A171C.c
++++ b/src/code_80090000/func_800A171C.c
+@@ -24,7 +24,7 @@ typedef struct {
+     Def *def;
+     u8 pad30[0x40];
+     Nw2SceneObj obj;
+-    u8 pad14C[sizeof(Nw2MenuEl) - 0x14C];
++    u8 pad14C[sizeof(Nw2MenuEl) - offsetof(Nw2MenuEl, obj) - sizeof(Nw2SceneObj)];
+ } El;
+ _Static_assert(offsetof(El, f16) == offsetof(Nw2MenuEl, f16) && offsetof(El, def) == offsetof(Nw2MenuEl, def) &&
+                    offsetof(El, obj) == offsetof(Nw2MenuEl, obj) && sizeof(El) == sizeof(Nw2MenuEl),
+diff --git a/src/code_80090000/func_800A2BC0.c b/src/code_80090000/func_800A2BC0.c
+index fb52a32..967fc30 100644
+--- a/src/code_80090000/func_800A2BC0.c
++++ b/src/code_80090000/func_800A2BC0.c
+@@ -16,7 +16,7 @@ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+  * cache: img is its allocation, the texture, and width, height and h are the 16-bit sizes at +4, +6 and +8 of
+  * reserved, which the N64 reads at +0xC, +0xE and +0x10. On PC the entry is common.h's Nw2ResourceEntryHashed, so Spr
+  * follows it, with the texture as a pointer. */
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 width; s16 height; s16 h; } Spr;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 width; s16 height; s16 h; } Spr;
+ _Static_assert(offsetof(Spr, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(Spr, width) == offsetof(Nw2ResourceEntryHashed, reserved) + 4 &&
+                    offsetof(Spr, height) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+diff --git a/src/code_80090000/func_800A3500.c b/src/code_80090000/func_800A3500.c
+index 9f56e5d..f2032a7 100644
+--- a/src/code_80090000/func_800A3500.c
++++ b/src/code_80090000/func_800A3500.c
+@@ -12,7 +12,7 @@
+  * +0x10 on the N64, is reserved's +8 there, as the assert checks, and func_800A2BC0 reads the same entry through its
+  * own view of that layout. */
+ typedef Gfx G;
+-typedef struct { u8 pad0[0x18]; s16 h; } Spr;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, reserved) + 8]; s16 h; } Spr;
+ _Static_assert(offsetof(Spr, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "Spr must follow the PC layout of Nw2ResourceEntryHashed");
+ #else
+diff --git a/src/code_80090000/func_800A4284.c b/src/code_80090000/func_800A4284.c
+index deeb4e8..00adf5d 100644
+--- a/src/code_80090000/func_800A4284.c
++++ b/src/code_80090000/func_800A4284.c
+@@ -15,7 +15,7 @@ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+ /* PC: T is the entry of the resource-name cache that func_800B75D4 returns (func_800B600C's record of a name, which
+  * func_8002A2FC made): its picture's height and width are the 16-bit sizes at +6 and +8 of reserved, which the N64
+  * reads at +0xE and +0x10. On PC the entry is common.h's Nw2ResourceEntryHashed, so T follows it. */
+-typedef struct { u8 pad[0x16]; s16 h; s16 w; } T;
++typedef struct { u8 pad[offsetof(Nw2ResourceEntryHashed, reserved) + 6]; s16 h; s16 w; } T;
+ _Static_assert(offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "T must follow Nw2ResourceEntryHashed");
+diff --git a/src/code_80090000/func_800A46EC.c b/src/code_80090000/func_800A46EC.c
+index 025110e..75e22fa 100644
+--- a/src/code_80090000/func_800A46EC.c
++++ b/src/code_80090000/func_800A46EC.c
+@@ -13,7 +13,7 @@
+  * and func_800995EC returns a name's address. */
+ typedef Gfx G;
+ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+-typedef struct { u8 pad[0x16]; s16 h; s16 w; } T;
++typedef struct { u8 pad[offsetof(Nw2ResourceEntryHashed, reserved) + 6]; s16 h; s16 w; } T;
+ _Static_assert(offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "T must follow the PC layout of Nw2ResourceEntryHashed");
+diff --git a/src/code_80090000/func_800A4C58.c b/src/code_80090000/func_800A4C58.c
+index bb2e0e6..ff5ac96 100644
+--- a/src/code_80090000/func_800A4C58.c
++++ b/src/code_80090000/func_800A4C58.c
+@@ -12,7 +12,7 @@
+  * picture's name as a key of the resource-name cache (port_decls.h; port.h's MENU_KEY_NAME). Arg is an entry of
+  * D_800CB7B8, whose vertex address f4 is at +8 on PC (func_8009FE3C's VtxSet). */
+ typedef Gfx G;
+-typedef struct { u8 pad[0x16]; s16 h; s16 w; } T;
++typedef struct { u8 pad[offsetof(Nw2ResourceEntryHashed, reserved) + 6]; s16 h; s16 w; } T;
+ _Static_assert(offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "T must follow the PC layout of Nw2ResourceEntryHashed");
+diff --git a/src/code_80090000/func_800A5264.c b/src/code_80090000/func_800A5264.c
+index 1818fb6..279f076 100644
+--- a/src/code_80090000/func_800A5264.c
++++ b/src/code_80090000/func_800A5264.c
+@@ -11,7 +11,7 @@
+  * cache (func_800B75D4 returns what func_800B600C hands back for a name), whose PC layout is Nw2ResourceEntryHashed in
+  * common.h: h, at the entry's +0x10 on the N64, is its reserved's +8 there, as the assert checks. */
+ typedef Gfx G;
+-typedef struct { u8 pad[0x18]; s16 h; } T;
++typedef struct { u8 pad[offsetof(Nw2ResourceEntryHashed, reserved) + 8]; s16 h; } T;
+ _Static_assert(offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "T must follow the PC layout of Nw2ResourceEntryHashed");
+ #else
+diff --git a/src/code_80090000/func_800A55AC.c b/src/code_80090000/func_800A55AC.c
+index 3616dd2..616fdf1 100644
+--- a/src/code_80090000/func_800A55AC.c
++++ b/src/code_80090000/func_800A55AC.c
+@@ -15,7 +15,7 @@ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+ /* PC: T is the entry of the resource-name cache that func_800B75D4 and func_800B7A00 return, common.h's
+  * Nw2ResourceEntryHashed: h and w, at +0xE and +0x10 on the N64, are reserved's +6 and +8 there, as the assert checks.
+  * func_800B75D4 takes the picture's name as a key of the resource-name cache (port_decls.h; port.h's MENU_KEY_NAME). */
+-typedef struct { u8 pad[0x16]; s16 h; s16 w; } T;
++typedef struct { u8 pad[offsetof(Nw2ResourceEntryHashed, reserved) + 6]; s16 h; s16 w; } T;
+ _Static_assert(offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "T must follow the PC layout of Nw2ResourceEntryHashed");
+diff --git a/src/code_80090000/func_800A5A30.c b/src/code_80090000/func_800A5A30.c
+index cfdbd91..f77cc46 100644
+--- a/src/code_80090000/func_800A5A30.c
++++ b/src/code_80090000/func_800A5A30.c
+@@ -13,7 +13,7 @@
+  * is reserved's +4, as the assert checks. */
+ typedef Gfx G;
+ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 width; } Spr;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 width; } Spr;
+ _Static_assert(offsetof(Spr, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(Spr, width) == offsetof(Nw2ResourceEntryHashed, reserved) + 4,
+                "Spr must follow the PC layout of Nw2ResourceEntryHashed");
+diff --git a/src/code_80090000/func_800A6498.c b/src/code_80090000/func_800A6498.c
+index eb8319e..07842ee 100644
+--- a/src/code_80090000/func_800A6498.c
++++ b/src/code_80090000/func_800A6498.c
+@@ -13,7 +13,7 @@
+  * view (the texture is the allocation at +8, the sizes are reserved's +4, +6 and +8), as the assert checks. */
+ typedef Gfx G;
+ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 width; s16 height; s16 h; } Spr;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 width; s16 height; s16 h; } Spr;
+ _Static_assert(offsetof(Spr, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(Spr, width) == offsetof(Nw2ResourceEntryHashed, reserved) + 4 &&
+                    offsetof(Spr, height) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+diff --git a/src/code_80090000/func_800A8140.c b/src/code_80090000/func_800A8140.c
+index 740c82e..c60ee14 100644
+--- a/src/code_80090000/func_800A8140.c
++++ b/src/code_80090000/func_800A8140.c
+@@ -13,7 +13,7 @@ typedef struct { s16 ob[3]; u16 flag; s16 tc[2]; u8 cn[4]; } V;
+  * port.h's MENU_KEY_NAME). T is the cache's entry that it returns, common.h's Nw2ResourceEntryHashed: h and w, at +0xE
+  * and +0x10 on the N64, are reserved's +6 and +8 there, as the assert checks. */
+ typedef Gfx G;
+-typedef struct { u8 pad[0x16]; s16 h; s16 w; } T;
++typedef struct { u8 pad[offsetof(Nw2ResourceEntryHashed, reserved) + 6]; s16 h; s16 w; } T;
+ _Static_assert(offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6 &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 8,
+                "T must follow the PC layout of Nw2ResourceEntryHashed");
+diff --git a/src/code_80090000/func_800A9210.c b/src/code_80090000/func_800A9210.c
+index 603905c..4a96a26 100644
+--- a/src/code_80090000/func_800A9210.c
++++ b/src/code_80090000/func_800A9210.c
+@@ -12,7 +12,7 @@ typedef struct { u8 pad[4]; s16 x, y, z, rx, ry, rz; } C;
+  * reads &D_800E8230[13]. p is the menu's element list (Nw2MenuItems), i its f4, and m the local matrix of the menu's
+  * scene object (Nw2SceneObj, which keeps its N64 layout). el, unused here, keeps its pointer where the other views
+  * of the menus have it. */
+-typedef struct { u8 pad[8]; u8 i; } P;
++typedef struct { u8 pad[offsetof(Nw2MenuItems, f4)]; u8 i; } P;
+ typedef struct { P *p; u8 pad8[0x10]; void *el; u8 pad20[0x5C]; s32 m[0x31]; } W;
+ _Static_assert(offsetof(P, i) == offsetof(Nw2MenuItems, f4) && offsetof(W, el) == offsetof(Nw2Menu, el) &&
+                    offsetof(W, m) == offsetof(Nw2Menu, obj) + offsetof(Nw2SceneObj, local) &&
+diff --git a/src/code_80090000/func_800AAC2C.c b/src/code_80090000/func_800AAC2C.c
+index f89d7e3..a02918c 100644
+--- a/src/code_80090000/func_800AAC2C.c
++++ b/src/code_80090000/func_800AAC2C.c
+@@ -23,7 +23,7 @@ _Static_assert(offsetof(El, f8) == offsetof(Nw2MenuEl, f8) && offsetof(El, flags
+                    offsetof(El, f14) == offsetof(Nw2MenuEl, f14) && offsetof(El, f16) == offsetof(Nw2MenuEl, f16) &&
+                    offsetof(El, f20) == offsetof(Nw2MenuEl, f20) && sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AAF5C.c b/src/code_80090000/func_800AAF5C.c
+index 4c2d716..46e34ed 100644
+--- a/src/code_80090000/func_800AAF5C.c
++++ b/src/code_80090000/func_800AAF5C.c
+@@ -19,7 +19,7 @@ typedef struct {
+ _Static_assert(offsetof(El, flags) == offsetof(Nw2MenuEl, fA) && offsetof(El, f22) == offsetof(Nw2MenuEl, f22) &&
+                    sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AB3AC.c b/src/code_80090000/func_800AB3AC.c
+index 64543e3..759f9ec 100644
+--- a/src/code_80090000/func_800AB3AC.c
++++ b/src/code_80090000/func_800AB3AC.c
+@@ -34,7 +34,7 @@ typedef struct {
+     u16 fA;
+     u8 padC[8];
+     El *el;
+-    u8 pad20[sizeof(Nw2Menu) - 0x20];
++    u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)];
+ } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, fA) == offsetof(Nw2Menu, fA) &&
+                    offsetof(Menu, el) == offsetof(Nw2Menu, el) && sizeof(Menu) == sizeof(Nw2Menu) &&
+diff --git a/src/code_80090000/func_800AC144.c b/src/code_80090000/func_800AC144.c
+index 00f8aa2..e7fb89f 100644
+--- a/src/code_80090000/func_800AC144.c
++++ b/src/code_80090000/func_800AC144.c
+@@ -32,7 +32,7 @@ typedef struct {
+     u16 f20;
+     u16 f22;
+     Sub *f24;
+-    u8 pad30[sizeof(Nw2MenuEl) - 0x30];
++    u8 pad30[sizeof(Nw2MenuEl) - offsetof(Nw2MenuEl, def) - sizeof(void *)];
+ } El;
+ _Static_assert(offsetof(El, f8) == offsetof(Nw2MenuEl, f8) && offsetof(El, flags) == offsetof(Nw2MenuEl, fA) &&
+                    offsetof(El, fC) == offsetof(Nw2MenuEl, fC) && offsetof(El, fF) == offsetof(Nw2MenuEl, fF) &&
+@@ -47,7 +47,7 @@ typedef struct {
+     u16 fA;
+     u8 padC[8];
+     El *el;
+-    u8 pad20[sizeof(Nw2Menu) - 0x20];
++    u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)];
+ } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, fA) == offsetof(Nw2Menu, fA) &&
+                    offsetof(Menu, el) == offsetof(Nw2Menu, el) && sizeof(Menu) == sizeof(Nw2Menu) &&
+diff --git a/src/code_80090000/func_800AD840.c b/src/code_80090000/func_800AD840.c
+index 43a8681..ca7b739 100644
+--- a/src/code_80090000/func_800AD840.c
++++ b/src/code_80090000/func_800AD840.c
+@@ -20,7 +20,7 @@ typedef struct {
+ _Static_assert(offsetof(El, f4) == offsetof(Nw2MenuEl, y) && offsetof(El, flags) == offsetof(Nw2MenuEl, fA) &&
+                    offsetof(El, f22) == offsetof(Nw2MenuEl, f22) && sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AE2C8.c b/src/code_80090000/func_800AE2C8.c
+index fd0a70b..40b5054 100644
+--- a/src/code_80090000/func_800AE2C8.c
++++ b/src/code_80090000/func_800AE2C8.c
+@@ -21,7 +21,7 @@ typedef struct {
+ _Static_assert(offsetof(El, flags) == offsetof(Nw2MenuEl, fA) && offsetof(El, fE) == offsetof(Nw2MenuEl, fE) &&
+                    offsetof(El, f10) == offsetof(Nw2MenuEl, f10) && sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AEF28.c b/src/code_80090000/func_800AEF28.c
+index 6175d3f..4a933de 100644
+--- a/src/code_80090000/func_800AEF28.c
++++ b/src/code_80090000/func_800AEF28.c
+@@ -12,7 +12,7 @@ typedef struct { f32 x; f32 y; u8 pad8[2]; u16 flags; u8 padC[sizeof(Nw2MenuEl)
+ _Static_assert(offsetof(El, y) == offsetof(Nw2MenuEl, y) && offsetof(El, flags) == offsetof(Nw2MenuEl, fA) &&
+                    sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AF218.c b/src/code_80090000/func_800AF218.c
+index f1c8c8b..e39b707 100644
+--- a/src/code_80090000/func_800AF218.c
++++ b/src/code_80090000/func_800AF218.c
+@@ -20,7 +20,7 @@ typedef struct {
+ _Static_assert(offsetof(El, f4) == offsetof(Nw2MenuEl, y) && offsetof(El, flags) == offsetof(Nw2MenuEl, fA) &&
+                    offsetof(El, f22) == offsetof(Nw2MenuEl, f22) && sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AF3A8.c b/src/code_80090000/func_800AF3A8.c
+index 8d09d9c..eef59dd 100644
+--- a/src/code_80090000/func_800AF3A8.c
++++ b/src/code_80090000/func_800AF3A8.c
+@@ -20,7 +20,7 @@ typedef struct {
+ _Static_assert(offsetof(El, flags) == offsetof(Nw2MenuEl, fA) && offsetof(El, f16) == offsetof(Nw2MenuEl, f16) &&
+                    offsetof(El, f22) == offsetof(Nw2MenuEl, f22) && sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800AFEF0.c b/src/code_80090000/func_800AFEF0.c
+index b815b7a..0893a36 100644
+--- a/src/code_80090000/func_800AFEF0.c
++++ b/src/code_80090000/func_800AFEF0.c
+@@ -31,7 +31,7 @@ typedef struct { s32 f0[4]; u8 pad10[0x60]; s32 f70[4]; } Cfg2;
+ typedef struct { u8 pad0[0xA]; u16 flags; u8 padC[sizeof(Nw2MenuEl) - 0xC]; } El;
+ _Static_assert(offsetof(El, flags) == offsetof(Nw2MenuEl, fA) && sizeof(El) == sizeof(Nw2MenuEl),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800B5300.c b/src/code_80090000/func_800B5300.c
+index d6b0fd5..8bdad96 100644
+--- a/src/code_80090000/func_800B5300.c
++++ b/src/code_80090000/func_800B5300.c
+@@ -22,7 +22,7 @@ typedef struct {
+     u16 f20;
+     s16 f22;
+     Info *f24;
+-    u8 pad30[sizeof(Nw2MenuEl) - 0x30];
++    u8 pad30[sizeof(Nw2MenuEl) - offsetof(Nw2MenuEl, def) - sizeof(void *)];
+ } El;
+ _Static_assert(offsetof(El, f8) == offsetof(Nw2MenuEl, f8) && offsetof(El, flags) == offsetof(Nw2MenuEl, fA) &&
+                    offsetof(El, fF) == offsetof(Nw2MenuEl, fF) && offsetof(El, f16) == offsetof(Nw2MenuEl, f16) &&
+@@ -30,7 +30,7 @@ _Static_assert(offsetof(El, f8) == offsetof(Nw2MenuEl, f8) && offsetof(El, flags
+                    offsetof(El, f22) == offsetof(Nw2MenuEl, f22) && offsetof(El, f24) == offsetof(Nw2MenuEl, def) &&
+                    sizeof(El) == sizeof(Nw2MenuEl) && offsetof(Info, f4) == offsetof(Nw2MenuDef, f4),
+                "El must follow common.h's Nw2MenuEl");
+-typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - 0x20]; } Menu;
++typedef struct { void *items; s16 cur; u8 pad6[0xE]; El *el; u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)]; } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+                    sizeof(Menu) == sizeof(Nw2Menu),
+                "Menu must follow common.h's Nw2Menu");
+diff --git a/src/code_80090000/func_800B75D4.c b/src/code_80090000/func_800B75D4.c
+index 34d349c..6cd3dcd 100644
+--- a/src/code_80090000/func_800B75D4.c
++++ b/src/code_80090000/func_800B75D4.c
+@@ -14,7 +14,7 @@
+  * func_800B600C (port_decls.h) hands back the entry of the resource-name cache, common.h's Nw2ResourceEntryHashed:
+  * the texture, at +4 on the N64, is its allocation at +8, and w and h are reserved's +4 and +6, as the assert
+  * checks. */
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 w; s16 h; } T;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 w; s16 h; } T;
+ _Static_assert(offsetof(T, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 4 &&
+                    offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6,
+diff --git a/src/code_80090000/func_800B7A00.c b/src/code_80090000/func_800B7A00.c
+index 7fb2473..3975391 100644
+--- a/src/code_80090000/func_800B7A00.c
++++ b/src/code_80090000/func_800B7A00.c
+@@ -14,7 +14,7 @@
+  * func_800B600C (port_decls.h) hands back the entry of the resource-name cache, common.h's Nw2ResourceEntryHashed:
+  * the texture, at +4 on the N64, is its allocation at +8, and w and h are reserved's +4 and +6, as the assert
+  * checks. */
+-typedef struct { u8 pad0[8]; void *img; u8 pad10[4]; s16 w; s16 h; } T;
++typedef struct { u8 pad0[offsetof(Nw2ResourceEntryHashed, allocation)]; void *img; u8 pad10[offsetof(Nw2ResourceEntryHashed, reserved) + 4 - offsetof(Nw2ResourceEntryHashed, allocation) - sizeof(void *)]; s16 w; s16 h; } T;
+ _Static_assert(offsetof(T, img) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+                    offsetof(T, w) == offsetof(Nw2ResourceEntryHashed, reserved) + 4 &&
+                    offsetof(T, h) == offsetof(Nw2ResourceEntryHashed, reserved) + 6,
+diff --git a/src/code_80090000/func_800C1B24.c b/src/code_80090000/func_800C1B24.c
+index 68a8f30..9269265 100644
+--- a/src/code_80090000/func_800C1B24.c
++++ b/src/code_80090000/func_800C1B24.c
+@@ -8,7 +8,7 @@
+ #ifdef TARGET_PC
+ /* PC: the scenes D_800D4ED8 have their PC layout (common.h's Nw2MenuScene, 0x30 bytes); H is a scene, by its f8 (a)
+  * and fA (b). */
+-typedef struct { u8 pad[8]; s16 a; s16 b; u8 padC[4]; IdOrAddr cast[4]; } H;
++typedef struct { u8 pad[8]; s16 a; s16 b; u8 padC[offsetof(Nw2MenuScene, cast) - 0xC]; IdOrAddr cast[4]; } H;
+ _Static_assert(offsetof(H, a) == offsetof(Nw2MenuScene, f8) && offsetof(H, b) == offsetof(Nw2MenuScene, fA) &&
+                    offsetof(H, cast) == offsetof(Nw2MenuScene, cast) && sizeof(H) == sizeof(Nw2MenuScene),
+                "H follows common.h's Nw2MenuScene");
+diff --git a/src/code_80090000/goBackToPreviousMenu.c b/src/code_80090000/goBackToPreviousMenu.c
+index bceed48..07103c5 100644
+--- a/src/code_80090000/goBackToPreviousMenu.c
++++ b/src/code_80090000/goBackToPreviousMenu.c
+@@ -45,7 +45,7 @@ typedef struct {
+     s16 f20;
+     u16 f22;
+     Sub *f24;
+-    u8 pad30[sizeof(Nw2MenuEl) - 0x30];
++    u8 pad30[sizeof(Nw2MenuEl) - offsetof(Nw2MenuEl, def) - sizeof(void *)];
+ } El;
+ _Static_assert(offsetof(El, f8) == offsetof(Nw2MenuEl, f8) && offsetof(El, flags) == offsetof(Nw2MenuEl, fA) &&
+                    offsetof(El, f14) == offsetof(Nw2MenuEl, f14) && offsetof(El, f20) == offsetof(Nw2MenuEl, f20) &&
+@@ -60,7 +60,7 @@ typedef struct {
+     u8 pad10[2];
+     s16 f12;
+     El *el;
+-    u8 pad20[sizeof(Nw2Menu) - 0x20];
++    u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)];
+ } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, fE) == offsetof(Nw2Menu, fE) &&
+                    offsetof(Menu, f12) == offsetof(Nw2Menu, f12) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+diff --git a/src/code_80090000/loadResourceTexture4b.c b/src/code_80090000/loadResourceTexture4b.c
+index 6e51888..7be6a9a 100644
+--- a/src/code_80090000/loadResourceTexture4b.c
++++ b/src/code_80090000/loadResourceTexture4b.c
+@@ -21,7 +21,7 @@
+ typedef Gfx G912;
+ /* PC: arg1 is a record of D_800C6508 (common.h's Nw2PicShape), whose two addresses are 8 bytes each on PC, so the
+  * fields this function reads lie 8 bytes later than on the N64. */
+-typedef struct { u8 p0[0x12]; u16 fA; u8 fC, fD, fE; } T912;
++typedef struct { u8 p0[offsetof(Nw2PicShape, tile)]; u16 fA; u8 fC, fD, fE; } T912;
+ _Static_assert(offsetof(T912, fA) == offsetof(Nw2PicShape, tile) && offsetof(T912, fD) == offsetof(Nw2PicShape, logW) &&
+                    offsetof(T912, fE) == offsetof(Nw2PicShape, logH),
+                "T912 must follow Nw2PicShape");
+diff --git a/src/code_80090000/setUpSelectPage.c b/src/code_80090000/setUpSelectPage.c
+index da16e25..f31964e 100644
+--- a/src/code_80090000/setUpSelectPage.c
++++ b/src/code_80090000/setUpSelectPage.c
+@@ -55,7 +55,7 @@ typedef struct {
+     u8 p10[2];
+     s16 s;
+     El *el;
+-    u8 pad20[sizeof(Nw2Menu) - 0x20];
++    u8 pad20[sizeof(Nw2Menu) - offsetof(Nw2Menu, el) - sizeof(void *)];
+ } Menu;
+ _Static_assert(offsetof(Menu, cur) == offsetof(Nw2Menu, cur) && offsetof(Menu, e) == offsetof(Nw2Menu, fE) &&
+                    offsetof(Menu, s) == offsetof(Nw2Menu, f12) && offsetof(Menu, el) == offsetof(Nw2Menu, el) &&
+diff --git a/src/main/func_80028F3C.c b/src/main/func_80028F3C.c
+index 56c426b..1378b5c 100644
+--- a/src/main/func_80028F3C.c
++++ b/src/main/func_80028F3C.c
+@@ -21,6 +21,7 @@ typedef struct {
+     s16 fC;
+     u16 fE;
+     u16 f10;
++    u8 tail[sizeof(Nw2ResourceEntryHashed) - offsetof(Nw2ResourceEntryHashed, reserved) - 10]; /* to the entry's end on any CPU */
+ } Nw2Str28F3C;
+ _Static_assert(offsetof(Nw2Str28F3C, f0) == offsetof(Nw2ResourceEntryHashed, key) &&
+                    offsetof(Nw2Str28F3C, f4) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+diff --git a/src/main/func_800295B4.c b/src/main/func_800295B4.c
+index 4e92f17..ef2cd09 100644
+--- a/src/main/func_800295B4.c
++++ b/src/main/func_800295B4.c
+@@ -20,6 +20,7 @@ typedef struct {
+     s16 fC;
+     s16 fE;
+     s16 f10;
++    u8 tail[sizeof(Nw2ResourceEntryHashed) - offsetof(Nw2ResourceEntryHashed, reserved) - 10]; /* to the entry's end on any CPU */
+ } Nw2Layout295B4;
+ _Static_assert(offsetof(Nw2Layout295B4, str) == offsetof(Nw2ResourceEntryHashed, key) &&
+                    offsetof(Nw2Layout295B4, f4) == offsetof(Nw2ResourceEntryHashed, allocation) &&
+diff --git a/src/ovl2_80090000/func_800986DC.c b/src/ovl2_80090000/func_800986DC.c
+index 6ac8587..31a4ff7 100644
+--- a/src/ovl2_80090000/func_800986DC.c
++++ b/src/ovl2_80090000/func_800986DC.c
+@@ -26,6 +26,7 @@ typedef struct {
+     s16 fmt;
+     s16 h;
+     s16 w;
++    u8 tail[sizeof(Nw2ResourceEntryHashed) - offsetof(Nw2ResourceEntryHashed, reserved) - 10]; /* to the entry's end on any CPU */
+ } Tex;
+ _Static_assert(offsetof(Tex, key) == offsetof(Nw2ResourceEntryHashed, key) &&
+                    offsetof(Tex, addr) == offsetof(Nw2ResourceEntryHashed, allocation) &&

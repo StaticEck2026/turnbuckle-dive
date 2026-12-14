@@ -1,0 +1,27 @@
+diff --git a/src/main/func_80003098.c b/src/main/func_80003098.c
+index 1c14acb..2f19560 100644
+--- a/src/main/func_80003098.c
++++ b/src/main/func_80003098.c
+@@ -17,7 +17,16 @@ extern s32 D_8017F400;
+ extern s32 D_801B7800;
+ 
+ /* Clears the three large render/work buffers (0xE100 words each). */
++#ifdef TARGET_PSX
++/* The PS1 port gives these buffers no RAM: they live in VRAM, so the
++ * platform clears them there (see docs/PS1.md). */
++void psx_clear_framebuffers(void);
++#endif
++
+ void func_80003098(void) {
++#ifdef TARGET_PSX
++    psx_clear_framebuffers();
++#else
+     s32 *p;
+     u32 i;
+ 
+@@ -33,4 +42,5 @@ void func_80003098(void) {
+     for (i = 0; i <= 0xE0FF; i++) {
+         *p++ = 0;
+     }
++#endif
+ }
