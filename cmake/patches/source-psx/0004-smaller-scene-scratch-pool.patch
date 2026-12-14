@@ -1,0 +1,32 @@
+--- a/src/main/func_80001260.c
++++ b/src/main/func_80001260.c
+@@ -146,7 +146,13 @@
+ #else
+         do {v=allocateHeap(0x4078);p[i]=(u32)v;*(s16 *)(v+0x4058)=two;*(u8 **)(v+0x4050)=D_80046768;*(u32 *)(v+0x4054)=p[i]+(unsigned)0x4058;i += 1;}while(i<4);
+ #endif
++#ifdef TARGET_PSX
++        /* PS1: the scene's scratch pool holds PSX_SCENE_BLOCKS blocks of 0xB8 bytes (psx/CMakeLists.txt), not 0x200; a frame that
++         * would take more stops the program in func_80001694, which says so. */
++        D_80046858=allocateHeap(PSX_SCENE_BLOCKS*0xB8);
++#else
+         D_80046858=allocateHeap(0x17000);
++#endif
+     }
+     D_80047060=0;D_80047062=0;D_80047064=0;D_80047066=0;
+ }
+--- a/src/main/func_80001694.c
++++ b/src/main/func_80001694.c
+@@ -16,6 +16,13 @@
+     s16 next = idx + 1;
+     u8 *block = D_80046858 + idx * 0xB8;
+ 
++#ifdef TARGET_PSX
++    if (idx >= PSX_SCENE_BLOCKS) {
++        port_fatal("func_80001694: a frame needs more than the PS1's %d scene blocks (PSX_SCENE_BLOCKS)",
++                   PSX_SCENE_BLOCKS);
++    }
++#endif
++
+     *(s32 *)(block + 0x0) = 0;
+     *(s32 *)(block + 0x4) = 0;
+     *(s32 *)(block + 0x8) = 0;

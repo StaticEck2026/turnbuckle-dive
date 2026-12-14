@@ -9,6 +9,7 @@ The disc holds:
 
 - TDIVE.EXE: the program (the ELF, turned into a PS-EXE: elf_to_exe below);
 - SYSTEM.CNF: what the BIOS starts;
+- OVL1.BIN, OVL2.BIN: the code of the two overlays, which share one range of RAM (src/psx/psx.ld);
 - MAIN.DAT, OVL1.DAT, OVL2.DAT: the game's data sections of main and of its two overlays, ready for the PS1
   (tools/psx/game_vars_psx.py, "images");
 - ROM.BIN: your ROM, which the program reads the game's resources from, as the N64 reads its cartridge.
@@ -43,6 +44,8 @@ ISO_XML = """<?xml version="1.0" encoding="utf-8"?>
       <file name="MAIN.DAT" type="data" source="{dir}/MAIN.DAT" />
       <file name="OVL1.DAT" type="data" source="{dir}/OVL1.DAT" />
       <file name="OVL2.DAT" type="data" source="{dir}/OVL2.DAT" />
+      <file name="OVL1.BIN" type="data" source="{dir}/OVL1.BIN" />
+      <file name="OVL2.BIN" type="data" source="{dir}/OVL2.BIN" />
       <file name="ROM.BIN" type="data" source="{dir}/ROM.BIN" />
       <dummy sectors="1024" />
     </directory_tree>
@@ -58,6 +61,33 @@ def run(cmd):
     return r.stdout
 
 
+# The overlays' code is kept in the ELF at these load addresses (src/psx/psx.ld's OVL_STORE), apart from the program.
+OVL_STORE = 0x10000000
+OVL_STORE_END = 0x10200000
+
+
+def elf_sections(elf: bytes) -> dict:
+    """The ELF's sections by name: (address, bytes)."""
+    shoff = struct.unpack_from("<I", elf, 0x20)[0]
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", elf, 0x2E)
+    heads = [struct.unpack_from("<10I", elf, shoff + i * shentsize) for i in range(shnum)]
+    names = heads[shstrndx][4]
+    out = {}
+    for h in heads:
+        name = elf[names + h[0]:elf.index(b"\0", names + h[0])].decode()
+        out[name] = (h[3], elf[h[4]:h[4] + h[5]] if h[1] != 8 else b"")
+    return out
+
+
+def overlay_code(elf: bytes, name: str) -> bytes:
+    """An overlay's code and read-only data (section .ovl1 or .ovl2), padded to whole CD sectors."""
+    sections = elf_sections(elf)
+    if name not in sections:
+        sys.exit(f"make_disc.py: the program has no section {name} (src/psx/psx.ld)")
+    data = sections[name][1]
+    return data + bytes(-len(data) % 2048)
+
+
 def elf_to_exe(elf: bytes) -> bytes:
     """A PS-EXE from a 32-bit little-endian MIPS ELF: a 2048-byte header, then the image of its loadable segments from
     the lowest address, padded to whole CD sectors. Only PT_LOAD segments count (PSn00bSDK's elf2x also takes the
@@ -68,8 +98,8 @@ def elf_to_exe(elf: bytes) -> bytes:
     phentsize, phnum = struct.unpack_from("<HH", elf, 0x2A)
     loads = []
     for i in range(phnum):
-        p_type, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz = struct.unpack_from("<6I", elf, phoff + i * phentsize)
-        if p_type == 1 and p_memsz:
+        p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz = struct.unpack_from("<6I", elf, phoff + i * phentsize)
+        if p_type == 1 and p_memsz and not OVL_STORE <= p_paddr < OVL_STORE_END:
             loads.append((p_vaddr, elf[p_offset:p_offset + p_filesz]))
     if not loads:
         sys.exit("make_disc.py: the program has no loadable segment")
@@ -105,7 +135,10 @@ def main() -> int:
 
     (files / "symbols.txt").write_text(run([args.nm, args.elf]))
     run([sys.executable, HERE / "game_vars_psx.py", "images", args.map, args.rom, files / "symbols.txt", files])
-    (files / "TDIVE.EXE").write_bytes(elf_to_exe(args.elf.read_bytes()))
+    elf = args.elf.read_bytes()
+    (files / "TDIVE.EXE").write_bytes(elf_to_exe(elf))
+    (files / "OVL1.BIN").write_bytes(overlay_code(elf, ".ovl1"))
+    (files / "OVL2.BIN").write_bytes(overlay_code(elf, ".ovl2"))
     (files / "SYSTEM.CNF").write_bytes(SYSTEM_CNF.encode())
     rom_bin = files / "ROM.BIN"
     if not rom_bin.exists() or rom_bin.stat().st_size != len(rom) or rom_bin.read_bytes() != rom:

@@ -67,15 +67,17 @@ list(TRANSFORM TD_GAME_FILES PREPEND ${TD_GAME_SRC}/)
 add_library(td_psx_game OBJECT ${TD_GAME_FILES})
 target_include_directories(td_psx_game PRIVATE ${TD_GAME_SRC}/include)
 # The PC port's game flags (the main CMakeLists.txt, td_game_code), on a 32-bit machine; -Os keeps the code within RAM.
-target_compile_definitions(td_psx_game PRIVATE TARGET_PC TARGET_PSX NON_MATCHING AVOID_UB F3DEX_GBI_2)
+# PSX_SCENE_BLOCKS: the scene's scratch blocks a frame may take (cmake/patches/source-psx/0004), 0x200 on the N64.
+target_compile_definitions(td_psx_game PRIVATE TARGET_PC TARGET_PSX NON_MATCHING AVOID_UB F3DEX_GBI_2
+    PSX_SCENE_BLOCKS=0x100)
 target_compile_options(td_psx_game PRIVATE ${TD_PSX_FLAGS} -Os -w -fno-strict-aliasing -fwrapv -fsigned-char
     -ffp-contract=off -fno-builtin-sinf -fno-builtin-cosf -ftrivial-auto-var-init=zero
     -Werror=implicit-function-declaration -Werror=int-conversion -Werror=pointer-to-int-cast
     -Werror=int-to-pointer-cast)
 
 # --- Soft float -------------------------------------------------------------------------------------------------
-# The R3000 has no FPU and the distributions' mipsel libgcc is built for one, so float and double arithmetic comes
-# from compiler-rt's builtins, compiled here.
+# The R3000 has no FPU and the distributions' mipsel libgcc is built for one (and for MIPS32's clz and mul), so float
+# and double arithmetic and 64-bit division come from compiler-rt's builtins, compiled here.
 file(STRINGS ${TD_PSX_DIR}/compiler-rt-builtins.txt TD_RT_LINES REGEX "^[0-9a-f]")
 set(TD_RT_COMMIT fac79e46e5aeda86f9d66e980ec212c716033205)
 set(TD_RT_SOURCES)

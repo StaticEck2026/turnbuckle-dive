@@ -111,3 +111,18 @@ void psx_clear_framebuffers(void) {
     }
     DrawSync(0);
 }
+
+/* One line on the TTY about the frame: what the developer overlay shows, for runs without a screen. */
+extern int16_t D_80047060; /* the scene's scratch blocks used this frame (func_80001694.s pool) */
+
+void psx_log_status(void) {
+    uint32_t total, used, peak;
+    GfxDlStats s;
+
+    psx_heap_stats(&total, &used, &peak);
+    gfx_dl_stats(&s);
+    printf("td: frame %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d unk %d pool %d\n",
+           (int)psx_frames(), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
+           (int)s.commands, (int)s.triangles, (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),
+           (int)s.dropped, (int)s.unknown, (int)D_80047060);
+}

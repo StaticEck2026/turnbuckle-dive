@@ -33,8 +33,9 @@ int main(void) {
 
     /* The SDK's malloc gets a small region of its own; the startup code gave it all of RAM above the program. */
     InitHeap(SDK_HEAP_START, SDK_HEAP_SIZE);
-    psx_gfx_init();
     printf("Turnbuckle Dive (PS1)\n");
+    psx_gfx_init();
+    printf("td: the GPU is ready\n");
     if (_end > STACK_BOTTOM) {
         port_fatal("the program ends at %p, past the stack's bottom %p", (void *)_end, (void *)STACK_BOTTOM);
     }
@@ -44,6 +45,7 @@ int main(void) {
     psx_pads_init();
     psx_rom_open();
     psx_load_section(0);
+    printf("td: main's data is loaded\n");
 
     heap[0].start = SDK_HEAP_START + SDK_HEAP_SIZE;
     heap[0].end = td_main_lo;
@@ -52,6 +54,7 @@ int main(void) {
     heap[2].start = _end;
     heap[2].end = STACK_BOTTOM;
     psx_heap_init(heap, 3);
+    printf("td: the game starts\n");
 
     func_80013108();
     port_fatal("the game's boot loop returned, which the N64's never does");

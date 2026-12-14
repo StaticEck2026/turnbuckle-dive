@@ -36,6 +36,7 @@ uint32_t psx_frames(void);
 /* gfx.c: the picture. psx_gfx_init sets up the GPU; psx_gfx_submit takes one graphics task of the game's (its N64
  * display list, 8-byte commands); psx_gfx_frame draws the frame's tasks and shows it; psx_gfx_show_message puts a
 void psx_clear_framebuffers(void);
+void psx_log_status(void);
  * message on the screen and returns (port_fatal then stops). */
 void psx_gfx_init(void);
 void psx_gfx_begin_frame(void);
@@ -43,6 +44,7 @@ void psx_gfx_submit(const void *list, uint32_t count);
 void psx_gfx_end_frame(void);
 void psx_gfx_show_message(const char *title, const char *text);
 void psx_clear_framebuffers(void);
+void psx_log_status(void);
 
 /* The game's functions the port calls. */
 void func_80013108(void); /* the boot loop */

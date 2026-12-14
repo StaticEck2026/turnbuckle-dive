@@ -1,0 +1,35 @@
+--- a/src/main/func_80001260.c
++++ b/src/main/func_80001260.c
+@@ -97,7 +97,13 @@
+         osCreateMesgQueue(D_800467C0,D_800467D8,1);
+         osCreateMesgQueue(D_800467E0,D_800467F8,1);
+         osStartThread(q);
++#ifdef TARGET_PSX
++        /* PS1: the RSP's stack, yield and output buffers. The PS1 runs no RSP: submitGraphicsTask only stores their
++         * addresses in the task, so they take a 16-byte block each instead of 0x400, 0xC00 and 0x10008 bytes. */
++        D_800445A0=allocateHeap(0x10);D_800445A4=allocateHeap(0x10);D_800445A8=allocateHeap(0x10);
++#else
+         D_800445A0=allocateHeap(0x400);D_800445A4=allocateHeap(0xC00);D_800445A8=allocateHeap(0x10008);
++#endif
+         if(osTvType==1) bcopy(&D_80037540,D_80046808,0x50);
+         else bcopy(&D_80037590,D_80046808,0x50);
+         t=osSetIntMask(0x80401);
+@@ -119,8 +125,18 @@
+          * queues, so the task holds a handle of the message's address (port.h's PTR_TO_SLOT), which func_80002CC4
+          * turns back. The records are never freed, so their handles last as long as the program. */
+         (void)v; (void)p;
++#ifdef TARGET_PSX
++        /* PS1: the port draws a task's list as soon as it is submitted (port_gfx_submit), before the game builds the
++         * next one, so one record serves as all four: the N64 needs four only because the RSP draws a list while
++         * the game builds the next. Its done message is the same in all four. That is 3 * 0x4090 bytes less heap. */
++        v = allocateHeap(sizeof(Nw2RenderList));
++#endif
+         do {
++#ifdef TARGET_PSX
++            Nw2RenderList *rl = (Nw2RenderList *)v;
++#else
+             Nw2RenderList *rl = allocateHeap(sizeof(Nw2RenderList));
++#endif
+             D_80044590[i] = rl;
+             rl->done.type = two;
+             rl->sc.msgQ = D_80046768;

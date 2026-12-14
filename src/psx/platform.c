@@ -165,19 +165,23 @@ void psx_heap_stats(uint32_t *total, uint32_t *used, uint32_t *peak) {
 /* ---- The cartridge, from the disc ----
  * The disc holds the player's ROM as ROM.BIN (tools/psx/make_disc.py), so a ROM offset is a byte of that file.
  * port_rom_read reads whole 2048-byte sectors: the sectors a read covers whole go straight to dst when it is 4-byte
- * aligned; the first and last, when partly covered, come through a small cache of sectors, which also serves the many
+ * aligned; the first and last, when partly covered, come through two read-ahead windows of sectors, which also serve the many
  * small reads the game makes of the same places (the resource table, the animation streams). */
 #define SECTOR 2048u
-#define CACHE_LINES 8
+#define WINDOWS 2
+#define WINDOW_SECTORS 4
 
 static int g_rom_lba;
 static uint32_t g_rom_size;
+/* Each window holds WINDOW_SECTORS consecutive sectors of the file. A miss reads the next WINDOW_SECTORS from the
+ * sector asked for in one CdRead: a seek costs as much as reading several sectors, and the game mostly reads on. */
 static struct {
-    int32_t sector; /* the file's sector it holds, or -1 */
-    uint32_t used;  /* for replacing the least recently used */
-    uint32_t data[SECTOR / 4];
-} g_cache[CACHE_LINES];
-static uint32_t g_cache_clock;
+    int32_t first; /* the file's first sector it holds, or -1 */
+    uint32_t count;
+    uint32_t used; /* for replacing the least recently used */
+    uint32_t data[WINDOW_SECTORS * SECTOR / 4];
+} g_win[WINDOWS];
+static uint32_t g_win_clock;
 
 static void cd_read(uint32_t sector, uint32_t count, void *dst) {
     CdlLOC loc;
@@ -194,21 +198,23 @@ static void cd_read(uint32_t sector, uint32_t count, void *dst) {
 }
 
 static const uint8_t *cached_sector(uint32_t sector) {
+    uint32_t last = (g_rom_size + SECTOR - 1) / SECTOR;
     int i, oldest = 0;
 
-    for (i = 0; i < CACHE_LINES; i++) {
-        if (g_cache[i].sector == (int32_t)sector) {
-            g_cache[i].used = ++g_cache_clock;
-            return (const uint8_t *)g_cache[i].data;
+    for (i = 0; i < WINDOWS; i++) {
+        if (g_win[i].first >= 0 && sector - (uint32_t)g_win[i].first < g_win[i].count) {
+            g_win[i].used = ++g_win_clock;
+            return (const uint8_t *)g_win[i].data + (sector - (uint32_t)g_win[i].first) * SECTOR;
         }
-        if (g_cache[i].used < g_cache[oldest].used) {
+        if (g_win[i].used < g_win[oldest].used) {
             oldest = i;
         }
     }
-    cd_read(sector, 1, g_cache[oldest].data);
-    g_cache[oldest].sector = (int32_t)sector;
-    g_cache[oldest].used = ++g_cache_clock;
-    return (const uint8_t *)g_cache[oldest].data;
+    g_win[oldest].count = last - sector < WINDOW_SECTORS ? last - sector : WINDOW_SECTORS;
+    cd_read(sector, g_win[oldest].count, g_win[oldest].data);
+    g_win[oldest].first = (int32_t)sector;
+    g_win[oldest].used = ++g_win_clock;
+    return (const uint8_t *)g_win[oldest].data;
 }
 
 void psx_rom_open(void) {
@@ -220,8 +226,8 @@ void psx_rom_open(void) {
     }
     g_rom_lba = CdPosToInt(&file.pos);
     g_rom_size = file.size;
-    for (i = 0; i < CACHE_LINES; i++) {
-        g_cache[i].sector = -1;
+    for (i = 0; i < WINDOWS; i++) {
+        g_win[i].first = -1;
     }
 }
 
@@ -263,12 +269,13 @@ void psx_read_file(const char *name, void *dst, uint32_t size) {
     if (CdSearchFile(&file, path) == NULL) {
         port_fatal("the disc has no %s: build it again with tools/psx/make_disc.py", name);
     }
-    if ((uint32_t)file.size != size) {
+    /* make_disc.py pads the overlays' code to whole sectors */
+    if ((uint32_t)file.size != size && (uint32_t)file.size != (size + SECTOR - 1) / SECTOR * SECTOR) {
         port_fatal("%s has %u bytes, not %u: the disc was built for another version of the program", name,
                    (unsigned)file.size, (unsigned)size);
     }
     CdControl(CdlSetloc, &file.pos, NULL);
-    /* whole sectors through the cache's first line for the tail, to write no byte past dst + size */
+    /* whole sectors through the first window for the tail, to write no byte past dst + size */
     if (size >= SECTOR) {
         if (!CdRead((int)(size / SECTOR), (uint32_t *)dst, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
             port_fatal("the disc could not be read: %s", name);
@@ -279,11 +286,11 @@ void psx_read_file(const char *name, void *dst, uint32_t size) {
 
         CdIntToPos(CdPosToInt(&file.pos) + (int)(size / SECTOR), &loc);
         CdControl(CdlSetloc, &loc, NULL);
-        if (!CdRead(1, g_cache[0].data, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
+        if (!CdRead(1, g_win[0].data, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
             port_fatal("the disc could not be read: %s", name);
         }
-        g_cache[0].sector = -1;
-        memcpy((uint8_t *)dst + size / SECTOR * SECTOR, g_cache[0].data, size % SECTOR);
+        g_win[0].first = -1;
+        memcpy((uint8_t *)dst + size / SECTOR * SECTOR, g_win[0].data, size % SECTOR);
     }
 }
 
@@ -309,9 +316,13 @@ void port_res_loaded(uint32_t id, void *buf, int32_t size) {
 }
 
 /* ---- Overlays ----
- * The game's boot loop loads overlay 1 (the menus) or 2 (the match) with func_80000700. Both overlays' code is in the
- * program; loading one reads its data section, ready for the PS1, from the disc to its N64 address and zeroes its BSS.
- * The data sections are written by tools/psx/game_vars_psx.py from the player's ROM. */
+ * The game's boot loop loads overlay 1 (the menus) or 2 (the match) with func_80000700. As on the N64, the two
+ * overlays' code shares one range of RAM (src/psx/psx.ld: td_ovl_code): loading one reads its code (OVL1.BIN or
+ * OVL2.BIN, which make_disc.py takes from the program) there, then its data section, ready for the PS1, from the disc
+ * to its N64 address, and zeroes its BSS. The data sections are written by tools/psx/game_vars_psx.py from the
+ * player's ROM. */
+extern uint8_t td_ovl_code[];
+extern uint8_t td_ovl1_code_size[], td_ovl2_code_size[]; /* sizes: the symbols' values, not memory */
 static const struct {
     uint32_t rom_lo, rom_hi;  /* the overlay's range of the ROM, as the overlay table names it */
     uint32_t data, data_end;  /* its data section */
@@ -349,6 +360,10 @@ void port_overlay_load(int32_t overlay) {
         port_fatal("port_overlay_load: no overlay %d", (int)overlay);
     }
     g_overlay = overlay;
+    printf("td: overlay %d\n", (int)overlay);
+    psx_read_file(overlay == 1 ? "OVL1.BIN" : "OVL2.BIN", td_ovl_code,
+                  (uint32_t)(overlay == 1 ? td_ovl1_code_size : td_ovl2_code_size));
+    FlushCache(); /* the instruction cache may hold the other overlay's code */
     psx_load_section(overlay);
 }
 

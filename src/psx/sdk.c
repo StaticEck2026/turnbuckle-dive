@@ -40,6 +40,9 @@ void port_present(int32_t kind) {
         psx_gfx_begin_frame();
         port_render_frame();
         psx_gfx_end_frame(); /* draws and waits for the retrace: the game's 30 frames a second come from its own */
+        if (g_frames % 60 == 1) {
+            psx_log_status();
+        }
     } else if (kind == PRESENT_SYNC) {
         VSync(0);
     }

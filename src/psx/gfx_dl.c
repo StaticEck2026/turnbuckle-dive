@@ -36,7 +36,7 @@
  * The frame's GPU list. Packets live in one of two arenas (one is drawn while the other is filled). A packet is a
  * header word (its length in words << 24 | the next packet's address) and its GP0 words. */
 
-#define ARENA_BYTES (96 * 1024)
+#define ARENA_BYTES (48 * 1024) /* a menu frame uses less; a frame that fills it drops what is left (GfxDlStats.dropped) */
 #define ARENA_WORDS (ARENA_BYTES / 4)
 #define SCREEN_X0 16 /* the N64's 480 columns sit in the middle of the PS1's 512 */
 #define N64_W 480

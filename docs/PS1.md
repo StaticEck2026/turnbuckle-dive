@@ -35,12 +35,26 @@ The `psx` preset configures the root `CMakeLists.txt` with `TD_PSX=ON` and the t
    relaxes the checks that compare a record with its size on a 64-bit PC, then applies `cmake/patches/source-psx`.
 2. Compiles every game file in `port/game_files.txt` for the R3000 (soft float, no PIC, `-G0`, `-Os`), with the same
    game flags as the PC build plus `TARGET_PSX`.
-3. Compiles compiler-rt's soft-float builtins. The R3000 has no FPU, and the distributions' mipsel libgcc expects one.
-   The 50 files are downloaded at a fixed llvm-project commit and checked against `psx/compiler-rt-builtins.txt`; set
+3. Compiles compiler-rt's soft-float and 64-bit division builtins. The R3000 has no FPU, and the distributions' mipsel
+   libgcc expects one; its `__divdi3` also uses MIPS32's `clz` and `mul`, which the R3000 does not have. The files are
+   downloaded at a fixed llvm-project commit and checked against `psx/compiler-rt-builtins.txt`; set
    `TD_COMPILER_RT_DIR` to use a local checkout.
 4. Writes `game_vars.ld` (`tools/psx/game_vars_psx.py ld`) and links `tdive.elf` with `src/psx/psx.ld`.
 
 `psx_disc` runs `tools/psx/make_disc.py` (see [The disc](#the-disc)).
+
+### Testing in an emulator
+
+[PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) runs the disc. Without a BIOS image of your own, build the
+OpenBIOS that comes with it (`make -C src/mips/openbios PREFIX=mipsel-linux-gnu FORMAT=elf32-tradlittlemips`), then:
+
+```
+pcsx-redux -no-ui -run -bios openbios.bin -iso build/psx/disc/turnbuckle-dive.cue
+```
+
+The port writes its progress to the TTY (the emulator's standard output): `td: the game starts`, each overlay it
+loads, and every 60 frames a line with the heap's use, the renderer's counts and the scene pool's use
+(`psx_log_status`). A stop (`port_fatal`) prints `Turnbuckle Dive stopped:` and the reason.
 
 ## Why `TARGET_PC` works on a PS1
 
@@ -71,7 +85,8 @@ N64 address. The addresses stored inside the ROM's data therefore stay valid as 
 | 0x8002BE30–0x8007FCDF | main's data and BSS, at their N64 addresses. |
 | 0x8007FCE0–0x800C5ACF | Game heap. |
 | 0x800C5AD0–0x800FAF9F | The overlays' data and BSS: overlay 1, or overlay 2 over the same range. |
-| 0x800FB000–`_end` | The program: all the game's code (main and both overlays), the port, PSn00bSDK. |
+| 0x800FB000–`td_ovl_code` | The program: main's code, the port, PSn00bSDK. |
+| `td_ovl_code`–`_end` | The loaded overlay's code (overlay 1's or overlay 2's, about 200 KiB and 300 KiB), then the BSS of the port and the SDK. |
 | `_end`–0x801F7FFF | Game heap. |
 | 0x801F8000–0x801FFFF0 | The stack. |
 
@@ -80,8 +95,31 @@ framebuffers are in VRAM. `game_vars.ld` gives them the addresses 0x80E00000, 0x
 them and nothing else. The only CPU write to them is `func_80003098`'s clear. Patch
 `0002-framebuffer-clear-goes-to-vram` sends it to `psx_clear_framebuffers`, which fills VRAM instead.
 
-The heap is the port's tightest resource: about 420 KiB in three ranges, where the N64 had about 2 MiB. The heap is
+The two overlays' code is linked at the same address (`OVERLAY` in `src/psx/psx.ld`, with `NOCROSSREFS`: neither
+may call the other). Its bytes are not in the PS-EXE: `make_disc.py` writes them to `OVL1.BIN` and `OVL2.BIN`, and
+`port_overlay_load` reads the one the game asks for over the other, with its data.
+
+The heap is the port's tightest resource: about 700 KiB in three ranges, where the N64 had 2 MiB. The heap is
 first-fit, address-ordered and coalescing (`src/psx/platform.c`). The developer overlay shows its use and its peak.
+What the port does to save memory:
+
+| Where | N64 | PS1 | Saves |
+| :-- | :-- | :-- | :-- |
+| The overlays' code | both in RAM | one at a time, from the disc | about 200 KiB |
+| The render-list records (`func_80001260`, patch 0003) | four | one: the port draws a list when it is submitted | 48 KiB |
+| The RSP's stack, yield and output buffers (patch 0003) | 0x400, 0xC00, 0x10008 bytes | 16 bytes each: no RSP | 69 KiB |
+| The scene's scratch pool (patch 0004) | 0x200 blocks of 0xB8 bytes | `PSX_SCENE_BLOCKS` (0x100) | 47 KiB |
+| The renderer's primitive arenas | — | 2 × 48 KiB | |
+
+Where boot still needs more than the heap has, measured in the emulator (the game stops before its first frame):
+
+| Allocation | Bytes | What |
+| :-- | :-- | :-- |
+| `func_80008810`: resource 0x20F | 141 KiB | the animations' metadata, read whole |
+| `func_80008810`: 4 × 0x6200 | 98 KiB | the four animation streams' buffers |
+| `func_800C1B24` | 64 KiB | overlay 1's display list, 0x2000 commands |
+| `func_8000670C`, `func_80004E08`, `func_80007020` | 125 KiB and growing | pictures, texels and palettes |
+| `initializeAssetSizeTable` | 2 × 30 KiB | the resources' size tables |
 
 ## The game's variables
 
@@ -108,10 +146,13 @@ Loading an overlay (`port_overlay_load`) is one read from the disc into its N64 
 1. Checks the ROM's SHA-1 (only WCW/nWo Revenge USA is supported).
 2. Writes the data images with `game_vars_psx.py images`.
 3. Turns the ELF into a PS-EXE (`TDIVE.EXE`), using its own converter.
-4. Writes `SYSTEM.CNF` and copies the ROM as `ROM.BIN`.
-5. Runs `mkpsxiso`.
+4. Writes the overlays' code as `OVL1.BIN` and `OVL2.BIN`, padded to whole sectors.
+5. Writes `SYSTEM.CNF` and copies the ROM as `ROM.BIN`.
+6. Runs `mkpsxiso`.
 
-The game reads its resources from `ROM.BIN` at the ROM's own offsets (`port_rom_read`, through a small sector cache).
+The game reads its resources from `ROM.BIN` at the ROM's own offsets (`port_rom_read`). Reads of whole sectors go
+straight to the game's buffer. The rest come through two read-ahead windows of four sectors each, because the game
+mostly reads on from where it stopped, and a seek costs as much as reading several sectors.
 So the loader, the archive and the resource conversion (`src/res_convert.c`, shared with the PC port) work as they do
 on PC.
 
@@ -179,15 +220,16 @@ The N64 pad maps onto a DualShock as follows:
   - the backface cull's sign;
   - the combiner's approximations;
   - fill rectangles on the depth buffer, which the renderer skips because the colour image is not a framebuffer.
-- **Memory.**
-  - The heap is about a fifth of the N64's. If the game runs out:
-    - load the overlays' code into the overlay range instead of linking it all, which saves about 180 KiB;
-    - make the primitive arenas smaller.
-  - Code size: the program is about 650 KiB of text at `-Os`.
+- **Memory: the game does not reach its first frame yet.** The boot runs, loads overlay 1 and sets up a scene, then
+  runs out of heap ([Memory](#memory) lists where it goes). What would free the most:
+  - pictures and texels resident in VRAM only, uploaded as they load, instead of kept in RAM;
+  - the animations' metadata (resource 0x20F, 141 KiB) read from the disc through a small cache, instead of whole;
+  - overlay 1's 0x2000-command display list cut to what a menu frame uses, once frames run and can be measured;
+  - the resource size tables kept as 16-bit sizes.
 - **Speed.**
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.
 - **Sound.** `Mus*` are silent stubs. The N64 sequences and samples would need a player on the SPU.
 - **Saving.** The cartridge's SRAM is RAM only. A memory-card backend is still to do.
-- **Streaming.** Animations stream from `ROM.BIN` through the CD's sector cache, and CD seeks are much slower than
+- **Streaming.** Animations stream from `ROM.BIN` through the read-ahead windows, and CD seeks are much slower than
   cartridge reads.
