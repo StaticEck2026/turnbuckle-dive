@@ -12,7 +12,9 @@ The disc holds:
 - OVL1.BIN, OVL2.BIN: the code of the two overlays, which share one range of RAM (src/psx/psx.ld);
 - MAIN.DAT, OVL1.DAT, OVL2.DAT: the game's data sections of main and of its two overlays, ready for the PS1
   (tools/psx/game_vars_psx.py, "images");
-- ROM.BIN: your ROM, which the program reads the game's resources from, as the N64 reads its cartridge.
+- ASSETS.BIN: the game's resources, unpacked and in the PS1's byte order, its CI textures in the PS1's texel order,
+  and the parts of the ROM the game still reads as they are (tools/psx/make_assets.py). The ROM itself is not on the
+  disc.
 
 The disc holds the game's data, so it is yours alone: build it on your own machine, from your own ROM, and never share
 it or commit it. This repository holds no byte of the game.
@@ -21,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import struct
 import subprocess
 import sys
@@ -46,7 +47,7 @@ ISO_XML = """<?xml version="1.0" encoding="utf-8"?>
       <file name="OVL2.DAT" type="data" source="{dir}/OVL2.DAT" />
       <file name="OVL1.BIN" type="data" source="{dir}/OVL1.BIN" />
       <file name="OVL2.BIN" type="data" source="{dir}/OVL2.BIN" />
-      <file name="ROM.BIN" type="data" source="{dir}/ROM.BIN" />
+      <file name="ASSETS.BIN" type="data" source="{dir}/ASSETS.BIN" />
       <dummy sectors="1024" />
     </directory_tree>
   </track>
@@ -140,9 +141,8 @@ def main() -> int:
     (files / "OVL1.BIN").write_bytes(overlay_code(elf, ".ovl1"))
     (files / "OVL2.BIN").write_bytes(overlay_code(elf, ".ovl2"))
     (files / "SYSTEM.CNF").write_bytes(SYSTEM_CNF.encode())
-    rom_bin = files / "ROM.BIN"
-    if not rom_bin.exists() or rom_bin.stat().st_size != len(rom) or rom_bin.read_bytes() != rom:
-        shutil.copyfile(args.rom, rom_bin)
+    (files / "ROM.BIN").unlink(missing_ok=True)  # the disc of earlier builds held the ROM
+    run([sys.executable, HERE / "make_assets.py", args.rom, files / "ASSETS.BIN"])
     xml = out / "disc.xml"
     xml.write_text(ISO_XML.format(image=out / "turnbuckle-dive.bin", cue=out / "turnbuckle-dive.cue",
                                   dir=files.resolve()))

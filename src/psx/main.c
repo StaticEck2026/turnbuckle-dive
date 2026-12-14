@@ -81,7 +81,9 @@ int main(void) {
     if (has_8mb()) {
         /* a development console's other 6 MiB: the game's 2 MiB of N64 heap fit there whole */
         heap[4].start = (uint8_t *)0x80200000;
-        heap[4].end = (uint8_t *)0x80800000;
+        /* 256 bytes short of the end: the heap hands out a range's top first, and the game reads a little past some
+         * of its blocks, which on the N64 reads the next one but here would read past the RAM */
+        heap[4].end = (uint8_t *)0x807FFF00;
         ranges = 5;
         printf("td: 8 MiB of RAM\n");
     }

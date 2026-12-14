@@ -116,17 +116,20 @@ What the port does to save memory:
 | The renderer's primitive arena | — | one of 48 KiB: a frame waits for the GPU to finish the last | |
 | Textures' texels (patch 0005) | in the heap | in SPU RAM, at their own size | about 300 KiB at boot |
 | The animations' metadata table (patch 0006) | in the heap | in SPU RAM | 141 KiB |
-| The resources' offset and size tables (patch 0007) | in the heap | in SPU RAM | 60 KiB |
+| The resources' offset and size tables (patch 0007) | in the heap | none: the disc's archive has an index | 60 KiB |
+| Compressed resources | read to a buffer, then unpacked | read unpacked from the archive | the buffer, while a resource loads |
 | The song buffer `D_800487F0` (patch 0008) | 32 KiB of BSS | heap: no music player yet, so no song is loaded | 32 KiB |
 
 ### 2 MiB and 8 MiB
 
-At boot the game builds a front-end scene that, measured in the emulator, takes about 790 KiB of heap at its peak
-with SPU RAM full (about 507 KiB of stored data). A retail PS1 leaves the port about 737 KiB of heap, so there the
-game stops with `allocateHeap: no memory` before its first frame. A development console has 8 MiB of RAM, and
+At boot the game builds a front-end scene that, measured in the emulator, takes about 720 KiB of heap with SPU RAM
+full (486 KiB of texels in 220 textures), and the menus then take up to about 890 KiB. A retail PS1 leaves the port
+about 735 KiB of heap, so there the game stops with `allocateHeap: no memory` before its first frame. A development console has 8 MiB of RAM, and
 DuckStation and PCSX-Redux can emulate one. `main` tests for the extra RAM at boot (on a retail console the 2 MiB
 repeat, so a word written 2 MiB higher lands on the first), and gives the extra 6 MiB to the heap when it is there.
-The same disc then runs: the boot reaches overlay 1 and draws frames.
+The same disc then runs: the boot reaches overlay 1 and draws frames. The top 256 bytes of the extra RAM are
+left out of the heap: the heap hands out a range's top first, and the game reads a little past some of its blocks,
+which on the N64 reads the next block but here would read past the end of the RAM.
 
 ### Textures in sound RAM
 
@@ -135,8 +138,10 @@ The PS1's SPU has 512 KiB of RAM of its own, which nothing uses while the port p
 
 - **Texels.** A CI texture resource is an 8-byte header, which the game's code reads, then texels, which only the
   RDP reads. Patch 0005 makes the three loaders (`func_80004E08`, and the shared texture caches of `func_80007020` and
-  `func_800074A4`) hand each resource to `psx_tex_stash`. That moves the texels to SPU RAM and gives the game a
-  16-byte stub instead: the header, a magic word and the texels' new address, `0x80800000` plus their place in SPU
+  `func_800074A4`) load each one with `psx_tex_load`, which reads its texels from the disc's archive straight into SPU
+  RAM, already in the PS1's order (see "The asset archive"). When SPU RAM is full, the loader reads the resource into
+  the heap as before, and `psx_tex_stash` then moves its texels to SPU RAM if room has come free. Either way the game
+  gets a 16-byte stub instead: the header, a magic word and the texels' new address, `0x80800000` plus their place in SPU
   RAM. The game's display lists still point the RDP at `stub + 8`. The renderer sees the stub there at `G_SETTIMG`
   and uses the stored address instead. When it converts a texture into VRAM it reads the texels back by DMA
   (`psx_tex_read`), and it tells stored textures apart by a generation number rather than by hashing their texels
@@ -177,21 +182,55 @@ Loading an overlay (`port_overlay_load`) is one read from the disc into its N64 
 2. Writes the data images with `game_vars_psx.py images`.
 3. Turns the ELF into a PS-EXE (`TDIVE.EXE`), using its own converter.
 4. Writes the overlays' code as `OVL1.BIN` and `OVL2.BIN`, padded to whole sectors.
-5. Writes `SYSTEM.CNF` and copies the ROM as `ROM.BIN`.
+5. Writes `SYSTEM.CNF`, and the asset archive `ASSETS.BIN` with `tools/psx/make_assets.py`.
 6. Runs `mkpsxiso`.
 
-The game reads its resources from `ROM.BIN` at the ROM's own offsets (`port_rom_read`). Reads of whole sectors go
-straight to the game's buffer. The rest come through two read-ahead windows of four sectors each, because the game
-mostly reads on from where it stopped, and a seek costs as much as reading several sectors.
-So the loader, the archive and the resource conversion (`src/res_convert.c`, shared with the PC port) work as they do
-on PC.
+The ROM itself is not on the disc.
+
+### The asset archive
+
+On the N64 the game reads each resource from the cartridge and unpacks it when it is compressed; the PC port then
+turns it into its own byte order (`src/res_convert.c`). A PS1 that did the same would carry the whole ROM, read the
+compressed bytes into a buffer and unpack them on a 33 MHz CPU every time a resource loads. `make_assets.py` does all
+of that once, when the disc is built, with `tools/res_digest.py` (the second reader of the ROM, which the PC port's
+`rom_loader` test checks against the game's own loader). `ASSETS.BIN` holds, in 2048-byte sectors:
+
+- a header, then the **index**: 32 bytes per resource id, with the offset and size of its bytes as the game wants them
+  in RAM, its ROM range (the descriptor `lookupResourceDescriptor` gives the game), the offset and size of its
+  texels in the PS1's order when it is a CI texture, and the first 4 bytes the ROM has at its start;
+- the **parts of the ROM the game still reads as they are**, at ROM addresses (`port_rom_read`): the resources the
+  ROM stores unpacked, which include the animations the game streams, segment 1's block, and the resource table and
+  sound data at the end. The ROM's N64 code and its compressed bytes are left out. Each range starts at a file offset
+  with the same remainder modulo 2048 as its ROM address, so a ROM read covers whole sectors of the file;
+- a copy of each resource that the ROM stores compressed or that needs converting, unpacked and in the PS1's byte
+  order. One of a sector or more starts on a sector;
+- the **CI textures in the PS1's order**. The PS1 keeps the first of two 4-bit texels in a byte's low half, the N64 in
+  its high half, so each 4-bit texture has a copy with the halves of every byte swapped, with its 8-byte header just
+  before it, so that `psx_tex_load` reads both at once. The renderer then uploads those texels to VRAM as they are
+  (`TEX_FLAG_PS1NIB` in `src/psx/gfx_dl.c`). 8-bit texels are the same in both orders.
+
+At run time (`src/psx/platform.c`):
+
+- `port_res_read` answers every resource load from the archive, so `func_80003684` neither reads the ROM nor unpacks,
+  and `port_res_loaded` has nothing to convert. `src/res_convert.c` is not in the PS1 program.
+- Patch 0007 has `lookupResourceDescriptor` take each descriptor from the index (`psx_res_desc`), with nothing marked
+  compressed, and `initializeAssetSizeTable` build no tables.
+- At boot `func_80008810` and `func_800084AC` read the first 4 bytes of each of the 2,500 animations from the ROM.
+  The index has them, so those reads cost no seek: `port_rom_read` answers a read of the start of the resource whose
+  descriptor was just looked up from there.
+- Reads of a window's worth of sectors or more go straight to the game's buffer by DMA. The rest, the index
+  included, come through four read-ahead windows of four sectors each: the game mostly reads on from where it
+  stopped, and a seek costs as much as reading many sectors.
+
+For WCW/nWo Revenge USA the archive is about 22 MiB: 14 MiB of the ROM kept as it is in 52 ranges, 5 MiB of
+resources unpacked or converted, and 1,251 CI textures (1,031 of them 4-bit).
 
 ## From power-on to the game
 
 `src/psx/main.c`:
 
 1. Starts PSn00bSDK's heap, the GPU (`psx_gfx_init`), the CD and the pads.
-2. Opens `ROM.BIN` and loads main's data image.
+2. Opens `ASSETS.BIN` and loads main's data image.
 3. Gives the game its heap ranges.
 4. Calls `func_80013108`, the game's boot loop. From there the game runs as on PC: the port's `port_present`
    (`src/psx/sdk.c`) runs `port_render_frame` (game code) once a frame, and each graphics task's list comes back
@@ -253,14 +292,14 @@ The N64 pad maps onto a DualShock as follows:
 - **Memory.** The largest heap users left at boot:
   - the four animation streams' buffers (4 × 0x6200 bytes);
   - overlay 1's 0x2000-command display list (64 KiB);
-  - the menus' pictures (`func_8000670C`);
-  - the resources' size tables (2 × 30 KiB).
+  - the menus' pictures (`func_8000670C`).
   A match loads more textures than SPU RAM holds; those then stay in the heap. To run on a retail PS1 the front end
-  needs about 60 KiB more; a match will need much more.
+  needs about 160 KiB more (its menus); a match will need much more.
 - **Speed.**
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.
 - **Sound.** `Mus*` are silent stubs. The N64 sequences and samples would need a player on the SPU.
 - **Saving.** The cartridge's SRAM is RAM only. A memory-card backend is still to do.
-- **Streaming.** Animations stream from `ROM.BIN` through the read-ahead windows, and CD seeks are much slower than
-  cartridge reads.
+- **Streaming and loading.** Animations stream from `ASSETS.BIN` through the read-ahead windows, and CD seeks are much
+  slower than cartridge reads. The boot takes a while in the emulator, most of it in seeks: the archive keeps
+  resources in their ROM order, not in the order the game loads them, which a log of a real boot could give.

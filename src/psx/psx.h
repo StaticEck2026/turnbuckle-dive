@@ -15,6 +15,8 @@ void *port_slot_to_ptr(uint32_t slot);
 void *port_heap_alloc(uint32_t bytes);
 void port_heap_free(void *block);
 void port_rom_read(void *dst, uint32_t src, uint32_t size);
+void psx_asset_read(void *dst, uint32_t src, uint32_t size);
+const uint32_t *psx_res_entry(uint32_t id);
 void port_res_loaded(uint32_t id, void *buf, int32_t size);
 int32_t port_res_read(uint32_t id, void *buf, int32_t size);
 
@@ -48,6 +50,8 @@ void psx_log_status(void);
 #define PSX_TEX_VBASE 0x80800000u /* the stored texels' addresses: PSX_TEX_VBASE + their place in SPU RAM */
 void psx_texstore_init(void);
 void *psx_tex_stash(void *block, uint32_t size);
+void *psx_tex_load(uint32_t id);
+int psx_tex_ps1_order(uint32_t addr);
 int psx_tex_freeing(void *block);
 uint32_t psx_tex_from_stub(uint32_t addr);
 int psx_tex_is_stored(uint32_t addr);

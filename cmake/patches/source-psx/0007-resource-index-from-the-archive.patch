@@ -1,0 +1,52 @@
+--- a/src/main/initializeAssetSizeTable.c
++++ b/src/main/initializeAssetSizeTable.c
+@@ -22,6 +22,15 @@
+  * D_800482E0 keeps the table as it is in ROM; D_800482E4 gets the sizes in the PC's byte order. */
+ void initializeAssetSizeTable(void) {
+     u32 *p, *tmp; u32 i; u32 start, end, flag;
++#ifdef TARGET_PSX
++    /* PS1: the disc's archive has every resource's ROM range and size in its index (tools/psx/make_assets.py), which
++     * lookupResourceDescriptor reads, so the two tables are not built: 60 KiB less. */
++    D_800482E0 = NULL;
++    D_800482E4 = NULL;
++    if (D_800482E0 == NULL) {
++        return;
++    }
++#endif
+     D_800482E0 = allocateHeap(0x77A8);
+     readRomSynchronousChunks(ROM_RES_TABLE, D_800482E0, 0x77A8);
+     D_800482E4 = allocateHeap(0x77A4);
+--- a/src/main/lookupResourceDescriptor.c
++++ b/src/main/lookupResourceDescriptor.c
+@@ -25,6 +25,11 @@
+ /* PC: writes the 16-byte ResDesc of port.h, with the two ROM addresses as RomAddr instead of pointers, so the callers'
+  * 16-byte buffers still fit on a 64-bit PC. D_800482E0 holds the table exactly as it is in ROM, so its words are read
+  * big-endian. An invalid id stops the program with a message instead of hanging. */
++#ifdef TARGET_PSX
++/* PS1: the descriptor comes from the disc archive's index (src/psx/platform.c). Its resources are already unpacked, so
++ * packed is 0 and func_80003684 reads them whole through port_res_read. */
++void psx_res_desc(u32 id, u32 *start, u32 *end, s32 *size);
++#endif
+ void lookupResourceDescriptor(void *out, u32 id) {
+     ResDesc rec;
+     u32 idx, w0, w1;
+@@ -32,6 +37,19 @@
+         port_fatal("lookupResourceDescriptor: id 0x%X out of range (the N64 spins forever)", (u16)id);
+     }
+     idx = ((u16)id - 1) & 0xFFFF;
++#ifdef TARGET_PSX
++    {
++        u32 start, end;
++
++        psx_res_desc((u16)id, &start, &end, &rec.size);
++        rec.start = start;
++        rec.end = end;
++        rec.packed = 0;
++        (void)idx; (void)w0; (void)w1;
++        *(ResDesc *)out = rec;
++        return;
++    }
++#endif
+     w0 = READ_BE32(D_800482E0 + idx);
+     w1 = READ_BE32(D_800482E0 + idx + 1);
+     rec.start = (w0 & ~1u) + ROM_RES_BASE;

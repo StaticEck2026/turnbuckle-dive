@@ -41,6 +41,7 @@ typedef struct {
     uint32_t size; /* bytes, a whole number of UNITs */
     uint32_t gen;
     void *stub;
+    uint32_t ps1_order; /* 4-bit texels with the first in a byte's low half (from the archive, psx_tex_load) */
 } Obj;
 
 static Obj g_obj[MAX_OBJECTS]; /* in address order */
@@ -110,6 +111,7 @@ static void obj_add(int i, uint32_t at, uint32_t need, void *stub) {
     g_obj[i].size = need;
     g_obj[i].gen = ++g_gen;
     g_obj[i].stub = stub;
+    g_obj[i].ps1_order = 0;
     g_nobj++;
     g_used += need;
 }
@@ -137,6 +139,66 @@ static void spu_put(uint32_t at, const void *src, uint32_t need) {
     lines_forget();
 }
 
+static uint32_t *stub_take(void) {
+    for (; g_stub_used[g_stub_next]; g_stub_next = (g_stub_next + 1) % MAX_OBJECTS) {
+    }
+    g_stub_used[g_stub_next] = 1;
+    return g_stub[g_stub_next];
+}
+
+/* A CI texture resource read from the archive straight into SPU RAM (its texels already in the PS1's order,
+ * tools/psx/make_assets.py), with no block of the heap on the way; its stub, or NULL when id is not a CI texture or SPU
+ * RAM is full (the caller then loads it into the heap, and psx_tex_stash moves what it can). */
+void *psx_tex_load(uint32_t id) {
+    const uint32_t *e = psx_res_entry(id);
+    uint32_t tex_off = e[4], tex_size = e[5], flags = e[6];
+    uint32_t need, done;
+    uint32_t *stub;
+    uint8_t *buf;
+    int32_t at;
+    int i;
+
+    if (!(flags & 1) || tex_size == 0) {
+        return NULL;
+    }
+    need = (tex_size + UNIT - 1) & ~(UNIT - 1);
+    at = spu_alloc(need, &i);
+    if (at < 0) {
+        return NULL;
+    }
+    stub = stub_take();
+    /* The archive has the header just before the texels (tools/psx/make_assets.py): one read for both, through a
+     * passing heap block, or else in pieces through the bounce buffer. */
+    buf = port_heap_alloc(8 + need);
+    if (buf != NULL) {
+        psx_asset_read(buf, tex_off - 8, 8 + tex_size);
+        memcpy(stub, buf, 8);
+        spu_put((uint32_t)at, buf + 8, need);
+        port_heap_free(buf);
+        tex_size = 0;
+    } else {
+        psx_asset_read(stub, tex_off - 8, 8);
+    }
+    for (done = 0; done < tex_size; done += 2048) {
+        uint32_t n = tex_size - done < 2048 ? tex_size - done : 2048;
+
+        psx_asset_read(g_bounce, tex_off + done, n);
+        spu_put((uint32_t)at + done, g_bounce, (n + UNIT - 1) & ~(UNIT - 1));
+    }
+    stub[2] = STUB_MAGIC;
+    stub[3] = PSX_TEX_VBASE + (uint32_t)at;
+    obj_add(i, (uint32_t)at, need, stub);
+    g_obj[i].ps1_order = 1;
+    return stub;
+}
+
+/* 1 when the stored texels at addr have their 4-bit texels in the PS1's order. */
+int psx_tex_ps1_order(uint32_t addr) {
+    int i = find((addr & 0x1FFFFFFFu) - (PSX_TEX_VBASE & 0x1FFFFFFFu));
+
+    return i >= 0 && g_obj[i].ps1_order;
+}
+
 void *psx_tex_stash(void *block, uint32_t size) {
     uint32_t need;
     int32_t at;
@@ -151,10 +213,7 @@ void *psx_tex_stash(void *block, uint32_t size) {
     if (at < 0) {
         return block;
     }
-    for (; g_stub_used[g_stub_next]; g_stub_next = (g_stub_next + 1) % MAX_OBJECTS) {
-    }
-    stub = g_stub[g_stub_next];
-    g_stub_used[g_stub_next] = 1;
+    stub = stub_take();
     spu_put((uint32_t)at, (uint8_t *)block + 8, need);
     memcpy(stub, block, 8);
     stub[2] = STUB_MAGIC;

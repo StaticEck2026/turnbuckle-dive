@@ -1,31 +1,36 @@
 --- a/src/main/func_80004E08.c
 +++ b/src/main/func_80004E08.c
-@@ -48,6 +48,11 @@
+@@ -48,6 +48,13 @@
  extern u16 D_800307A0;
  extern const f64 D_8003B110;
  
 +#ifdef TARGET_PSX
-+/* PS1: moves a CI texture resource's texels to SPU RAM and returns the 16-byte stub that keeps its header
-+ * (src/psx/texstore.c); releaseHeapBlock frees the stub and the texels. */
++/* PS1: CI textures keep their texels in SPU RAM and a 16-byte stub with the header in the heap (src/psx/texstore.c).
++ * psx_tex_load reads one there straight from the disc's archive; psx_tex_stash moves one loaded into the heap.
++ * releaseHeapBlock frees the stub and the texels. */
++void *psx_tex_load(u32 id);
 +void *psx_tex_stash(void *block, u32 size);
 +#endif
  void func_80004E08(LoadObj *obj, s16 id1, s16 id2) {
      s32 desc1[4];
      s32 desc2[4];
-@@ -55,6 +60,19 @@
+@@ -55,6 +62,22 @@
  
      if (id1) {
          lookupResourceDescriptor(desc1, id1);
 +#ifdef TARGET_PSX
-+        /* PS1: the old resource is a stub with no room to load into, so the new one always gets a block of its own,
-+         * which then gives its texels to SPU RAM. */
++        /* PS1: the old resource is a stub with no room to load into, so the new one always comes anew: from the
++         * archive into SPU RAM, or else into a block of its own, which then gives its texels to SPU RAM (at their own
++         * size, not the N64's least block of 0x808 bytes). */
 +        if (obj->resource1 != 0) {
 +            releaseHeapBlock(obj->resource1);
 +        }
-+        /* the texels' own size goes to SPU RAM, not the N64's least block of 0x808 bytes */
-+        obj->resource1 = allocateHeap(desc1[2] < 0x808 ? 0x808 : desc1[2]);
-+        func_80003684(scratch, id1, obj->resource1);
-+        obj->resource1 = psx_tex_stash(obj->resource1, desc1[2]);
++        obj->resource1 = psx_tex_load((u16)id1);
++        if (obj->resource1 == NULL) {
++            obj->resource1 = allocateHeap(desc1[2] < 0x808 ? 0x808 : desc1[2]);
++            func_80003684(scratch, id1, obj->resource1);
++            obj->resource1 = psx_tex_stash(obj->resource1, desc1[2]);
++        }
 +    }
 +    if (0) {
 +#endif
@@ -34,48 +39,70 @@
                  releaseHeapBlock(obj->resource1);
 --- a/src/main/func_80007020.c
 +++ b/src/main/func_80007020.c
-@@ -60,6 +60,11 @@
+@@ -60,6 +60,13 @@
  extern Nw2ResCacheEntry *nw2ResourceCacheHead;
  
  void *allocateHeap(u32);
 +#ifdef TARGET_PSX
-+/* PS1: moves a CI texture resource's texels to SPU RAM and returns the 16-byte stub that keeps its header
-+ * (src/psx/texstore.c); releaseHeapBlock frees the stub and the texels. */
++/* PS1: CI textures keep their texels in SPU RAM and a 16-byte stub with the header in the heap (src/psx/texstore.c).
++ * psx_tex_load reads one there straight from the disc's archive; psx_tex_stash moves one loaded into the heap.
++ * releaseHeapBlock frees the stub and the texels. */
++void *psx_tex_load(u32 id);
 +void *psx_tex_stash(void *block, u32 size);
 +#endif
  void func_8000498C(void *, s16);
  #ifndef TARGET_PC /* on PC, port.h declares the loader functions */
  void lookupResourceDescriptor(s32 *, u32);
-@@ -115,6 +120,9 @@
+@@ -113,8 +120,18 @@
+                 }
+                 e->next = NULL;
                  lookupResourceDescriptor(desc, key);
++#ifdef TARGET_PSX
++                /* PS1: from the archive into SPU RAM, or else through the heap (see func_80004E08) */
++                e->data = psx_tex_load(key);
++                if (e->data == NULL) {
++                    e->data = allocateHeap(desc[2]);
++                    func_80003684(info, key, e->data);
++                    e->data = psx_tex_stash(e->data, desc[2]);
++                }
++#else
                  e->data = allocateHeap(desc[2]);
                  func_80003684(info, key, e->data);
-+#ifdef TARGET_PSX
-+                e->data = psx_tex_stash(e->data, desc[2]);
 +#endif
                  e->key = key;
                  e->refcount = 0;
              }
 --- a/src/main/func_800074A4.c
 +++ b/src/main/func_800074A4.c
-@@ -63,6 +63,11 @@
+@@ -63,6 +63,13 @@
  void releaseHeapBlock(void *);
  #ifndef TARGET_PC /* on PC, port.h declares the loader functions */
  void lookupResourceDescriptor(s32 *, u32);
 +#ifdef TARGET_PSX
-+/* PS1: moves a CI texture resource's texels to SPU RAM and returns the 16-byte stub that keeps its header
-+ * (src/psx/texstore.c); releaseHeapBlock frees the stub and the texels. */
++/* PS1: CI textures keep their texels in SPU RAM and a 16-byte stub with the header in the heap (src/psx/texstore.c).
++ * psx_tex_load reads one there straight from the disc's archive; psx_tex_stash moves one loaded into the heap.
++ * releaseHeapBlock frees the stub and the texels. */
++void *psx_tex_load(u32 id);
 +void *psx_tex_stash(void *block, u32 size);
 +#endif
  void func_80003684(s32 *, u32, void *);
  #endif
  void func_80004E08(void *, s32, s16);
-@@ -131,6 +136,9 @@
+@@ -129,8 +136,18 @@
+                 }
+                 e->next = NULL;
                  lookupResourceDescriptor(desc, key);
++#ifdef TARGET_PSX
++                /* PS1: from the archive into SPU RAM, or else through the heap (see func_80004E08) */
++                e->data = psx_tex_load(key);
++                if (e->data == NULL) {
++                    e->data = allocateHeap(desc[2]);
++                    func_80003684(info, key, e->data);
++                    e->data = psx_tex_stash(e->data, desc[2]);
++                }
++#else
                  e->data = allocateHeap(desc[2]);
                  func_80003684(info, key, e->data);
-+#ifdef TARGET_PSX
-+                e->data = psx_tex_stash(e->data, desc[2]);
 +#endif
                  e->key = key;
                  e->refcount = 0;

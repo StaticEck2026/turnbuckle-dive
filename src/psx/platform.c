@@ -169,14 +169,19 @@ void psx_heap_stats(uint32_t *total, uint32_t *used, uint32_t *peak) {
     *peak = g_heap_peak;
 }
 
-/* ---- The cartridge, from the disc ----
- * The disc holds the player's ROM as ROM.BIN (tools/psx/make_disc.py), so a ROM offset is a byte of that file.
- * port_rom_read reads whole 2048-byte sectors: the sectors a read covers whole go straight to dst when it is 4-byte
- * aligned; the first and last, when partly covered, come through two read-ahead windows of sectors, which also serve the many
- * small reads the game makes of the same places (the resource table, the animation streams). */
+/* ---- The game's data, from the disc ----
+ * The disc holds the game's data as ASSETS.BIN (tools/psx/make_assets.py): every resource as the game wants it in RAM,
+ * already unpacked and in the PS1's byte order; the ranges of the ROM that the game still reads as they are (its
+ * unpacked resources, among them the animations it streams, and what follows the resources); and the CI textures with
+ * their texels in the PS1's order. asset_read reads any bytes of the file: the sectors it covers whole go straight to
+ * dst when dst is 4-byte aligned; the first and last, when partly covered, come through two read-ahead windows of
+ * sectors, which also serve the many small reads the game makes of the same places (the animation streams). The
+ * index's entries come through a sector of their own. */
 #define SECTOR 2048u
-#define WINDOWS 2
+#define WINDOWS 4
 #define WINDOW_SECTORS 4
+#define MAX_EXTENTS 64
+#define ENTRY_WORDS 8
 
 static int g_rom_lba;
 static uint32_t g_rom_size;
@@ -190,6 +195,13 @@ static struct {
 } g_win[WINDOWS];
 static uint32_t g_win_clock;
 
+static struct {
+    uint32_t rom_start, rom_end, file_off;
+} g_extent[MAX_EXTENTS];
+static uint32_t g_extents;
+static uint32_t g_res_count, g_index_off;
+static uint32_t g_entry[ENTRY_WORDS];
+
 static void cd_read(uint32_t sector, uint32_t count, void *dst) {
     CdlLOC loc;
     int tries;
@@ -201,7 +213,7 @@ static void cd_read(uint32_t sector, uint32_t count, void *dst) {
             return;
         }
     }
-    port_fatal("the disc could not be read at sector %u of ROM.BIN", (unsigned)sector);
+    port_fatal("the disc could not be read at sector %u of ASSETS.BIN", (unsigned)sector);
 }
 
 static const uint8_t *cached_sector(uint32_t sector) {
@@ -224,32 +236,19 @@ static const uint8_t *cached_sector(uint32_t sector) {
     return (const uint8_t *)g_win[oldest].data;
 }
 
-void psx_rom_open(void) {
-    CdlFILE file;
-    int i;
-
-    if (CdSearchFile(&file, "\\ROM.BIN;1") == NULL) {
-        port_fatal("the disc has no ROM.BIN: build it with tools/psx/make_disc.py from your ROM");
-    }
-    g_rom_lba = CdPosToInt(&file.pos);
-    g_rom_size = file.size;
-    for (i = 0; i < WINDOWS; i++) {
-        g_win[i].first = -1;
-    }
-}
-
-void port_rom_read(void *dst, uint32_t src, uint32_t size) {
+void psx_asset_read(void *dst, uint32_t src, uint32_t size) {
     uint8_t *out = dst;
 
     if (src > g_rom_size || size > g_rom_size - src) {
-        port_fatal("port_rom_read: 0x%X bytes at 0x%X, outside the ROM's 0x%X", (unsigned)size, (unsigned)src,
+        port_fatal("psx_asset_read: 0x%X bytes at 0x%X, outside ASSETS.BIN's 0x%X", (unsigned)size, (unsigned)src,
                    (unsigned)g_rom_size);
     }
     while (size > 0) {
         uint32_t sector = src / SECTOR;
         uint32_t at = src % SECTOR;
 
-        if (at == 0 && size >= SECTOR && ((uintptr_t)out & 3) == 0) {
+        /* a run of a window's sectors or more goes straight to dst; less goes through the windows, which read ahead */
+        if (at == 0 && size >= WINDOW_SECTORS * SECTOR && ((uintptr_t)out & 3) == 0) {
             uint32_t whole = size / SECTOR;
 
             cd_read(sector, whole, out);
@@ -265,6 +264,69 @@ void port_rom_read(void *dst, uint32_t src, uint32_t size) {
             size -= n;
         }
     }
+}
+
+void psx_rom_open(void) {
+    CdlFILE file;
+    const uint32_t *head;
+    int i;
+
+    if (CdSearchFile(&file, "\\ASSETS.BIN;1") == NULL) {
+        port_fatal("the disc has no ASSETS.BIN: build it with tools/psx/make_disc.py from your ROM");
+    }
+    g_rom_lba = CdPosToInt(&file.pos);
+    g_rom_size = file.size;
+    for (i = 0; i < WINDOWS; i++) {
+        g_win[i].first = -1;
+    }
+    head = (const uint32_t *)cached_sector(0);
+    if (head[0] != 0x31414454u) { /* "TDA1" */
+        port_fatal("ASSETS.BIN is not an archive of this version: build the disc again");
+    }
+    g_res_count = head[1];
+    g_index_off = head[2];
+    g_extents = head[3];
+    if (g_res_count != PSX_RES_COUNT || g_extents > MAX_EXTENTS) {
+        port_fatal("ASSETS.BIN holds %u resources in %u ranges: build the disc again", (unsigned)g_res_count,
+                   (unsigned)g_extents);
+    }
+    psx_asset_read(g_extent, head[4], g_extents * sizeof(g_extent[0]));
+}
+
+/* A ROM address the game reads as it is (an animation stream, segment 1's block, the sound data) is in one of the
+ * archive's kept ranges. */
+static uint32_t g_desc_start, g_desc_head; /* the last descriptor psx_res_desc gave: its ROM start and first word */
+
+void port_rom_read(void *dst, uint32_t src, uint32_t size) {
+    uint32_t i;
+
+    /* At boot func_80008810 and func_800084AC read the first 4 bytes of each of the 2,500 animations, each just after
+     * looking up its descriptor: the index has them, which spares a seek for each. */
+    if (src == g_desc_start && size <= 4) {
+        memcpy(dst, &g_desc_head, size);
+        return;
+    }
+
+    for (i = 0; i < g_extents; i++) {
+        if (src >= g_extent[i].rom_start && size <= g_extent[i].rom_end - src && src < g_extent[i].rom_end) {
+            psx_asset_read(dst, g_extent[i].file_off + (src - g_extent[i].rom_start), size);
+            return;
+        }
+    }
+    port_fatal("port_rom_read: ROM 0x%X..0x%X is not in ASSETS.BIN (tools/psx/make_assets.py keeps what the game "
+               "reads as it is)", (unsigned)src, (unsigned)(src + size));
+}
+
+/* Resource id's entry in the index: {offset, size, ROM start, ROM end, texels' offset, texels' size, flags, the ROM's
+ * first 4 bytes at its start}. */
+const uint32_t *psx_res_entry(uint32_t id) {
+    uint32_t n = id - 1;
+
+    if (id < 1 || id > g_res_count) {
+        port_fatal("resource id 0x%X is outside 1..0x%X", (unsigned)id, (unsigned)g_res_count);
+    }
+    psx_asset_read(g_entry, g_index_off + n * sizeof(g_entry), sizeof(g_entry)); /* through the windows */
+    return g_entry;
 }
 
 /* Reads a whole file of the disc to dst (the overlays' data, tools/psx/game_vars_psx.py). */
@@ -302,24 +364,40 @@ void psx_read_file(const char *name, void *dst, uint32_t size) {
 }
 
 /* ---- Resources ----
- * The game loads a resource with func_80003684, which reads the ROM (port_rom_read) and unpacks it itself; the PS1 has
- * no archive of unpacked resources, so port_res_read always answers "read the ROM". port_res_loaded turns each
- * resource into the PS1's byte order where the game reads it as integers: the PC port's res_convert, which is the same
- * on any little-endian machine. */
-void res_convert(uint32_t id, void *buf, int32_t size);
+ * The game loads a resource with func_80003684, which asks port_res_read first: here it always answers, from the
+ * archive, so the game neither reads the ROM nor unpacks. The archive's bytes are already in the PS1's byte order
+ * (tools/psx/make_assets.py does what the PC port's res_convert does as each resource loads), so port_res_loaded has
+ * nothing left to do. psx_res_desc gives lookupResourceDescriptor its descriptor from the index (patch 0007): the
+ * resource's ROM range, which the animation streams read, and its size, and no packed size, since nothing is to be
+ * unpacked. */
+void psx_res_desc(uint32_t id, uint32_t *start, uint32_t *end, int32_t *size) {
+    const uint32_t *e = psx_res_entry(id);
+
+    *start = e[2];
+    *end = e[3];
+    *size = (int32_t)e[1];
+    g_desc_start = e[2];
+    g_desc_head = e[7];
+}
 
 int32_t port_res_read(uint32_t id, void *buf, int32_t size) {
-    (void)id;
-    (void)buf;
-    (void)size;
-    return 0;
+    const uint32_t *e = psx_res_entry(id);
+    uint32_t at = e[0];
+
+    if ((uint32_t)size != e[1]) {
+        port_fatal("port_res_read: resource 0x%X is 0x%X bytes, not 0x%X", (unsigned)id, (unsigned)e[1],
+                   (unsigned)size);
+    }
+    psx_asset_read(buf, at, (uint32_t)size);
+    return 1;
 }
 
 void port_res_loaded(uint32_t id, void *buf, int32_t size) {
+    (void)buf;
+    (void)size;
     if (id < 1 || id > PSX_RES_COUNT) {
         port_fatal("port_res_loaded: resource id 0x%X is outside 1..0x%X", (unsigned)id, PSX_RES_COUNT);
     }
-    res_convert(id, buf, size);
 }
 
 /* ---- Overlays ----

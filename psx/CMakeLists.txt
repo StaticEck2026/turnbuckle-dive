@@ -6,7 +6,7 @@
 #   cmake --build --preset psx --target psx_disc
 #                               the disc, build/psx/disc/turnbuckle-dive.cue (.bin), from the ROM at TD_ROM
 #
-# The disc holds the ROM and data made from it, so it is built on the player's machine and never shared.
+# The disc holds data made from the ROM, so it is built on the player's machine and never shared.
 cmake_minimum_required(VERSION 3.25)
 project(turnbuckle_dive_psx C)
 
@@ -127,13 +127,9 @@ add_executable(tdive.elf
     ${TD_ROOT}/src/psx/sdk.c
     ${TD_ROOT}/src/psx/gfx.c
     ${TD_ROOT}/src/psx/gfx_dl.c
-    ${TD_ROOT}/src/psx/texstore.c
-    ${TD_ROOT}/src/res_convert.c)
+    ${TD_ROOT}/src/psx/texstore.c)
 add_dependencies(tdive.elf td_psx_game_vars)
 target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)
-# res_convert.c is the PC port's, shared: it needs the game's headers (src/game.h).
-set_source_files_properties(${TD_ROOT}/src/res_convert.c PROPERTIES
-    COMPILE_OPTIONS "-w;-I${TD_ROOT}/src;-I${TD_GAME_SRC}/include;-DTARGET_PC;-DTARGET_PSX;-DF3DEX_GBI_2")
 target_link_options(tdive.elf PRIVATE -nostdlib -static -G0 -Wl,-n -Wl,--gc-sections -Wl,--no-warn-mismatch
     -Wl,-Map=${CMAKE_BINARY_DIR}/tdive.map -L${CMAKE_BINARY_DIR} -T ${TD_ROOT}/src/psx/psx.ld)
 set_property(TARGET tdive.elf APPEND PROPERTY LINK_DEPENDS ${TD_ROOT}/src/psx/psx.ld ${CMAKE_BINARY_DIR}/game_vars.ld)
@@ -145,11 +141,12 @@ target_link_libraries(tdive.elf PRIVATE -Wl,--start-group td_psx_softfp
     ${TD_PSN00B_LIB}/libc_exe_nogprel.a ${TD_LIBGCC} -Wl,--end-group)
 
 # --- The disc ---------------------------------------------------------------------------------------------------
-# Made from the player's ROM: the data images, the PS-EXE, SYSTEM.CNF and the ROM itself, by mkpsxiso.
+# Made from the player's ROM: the data images, the PS-EXE, SYSTEM.CNF and the asset archive (tools/psx/make_assets.py), by mkpsxiso.
 add_custom_target(psx_disc
     COMMAND ${Python3_EXECUTABLE} ${TD_ROOT}/tools/psx/make_disc.py --rom ${TD_ROM} --elf $<TARGET_FILE:tdive.elf>
             --map ${TD_DECOMP}/port/game_vars.tsv --out ${CMAKE_BINARY_DIR}/disc --sdk ${TD_PSN00BSDK_DIR}
             --nm ${CMAKE_NM}
-    DEPENDS tdive.elf
+    DEPENDS tdive.elf ${TD_ROOT}/tools/psx/make_disc.py ${TD_ROOT}/tools/psx/make_assets.py
+            ${TD_ROOT}/tools/res_digest.py
     COMMENT "The disc image, from ${TD_ROM}"
     VERBATIM)

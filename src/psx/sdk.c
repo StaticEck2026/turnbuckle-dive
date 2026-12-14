@@ -299,7 +299,8 @@ int32_t port_osMotorAccess(void *pfs, int32_t flag) {
 }
 
 /* ---- Cartridge and save reads (src/game_sdk.c, "Cartridge reads") ----
- * The cartridge is the disc's ROM.BIN (platform.c, port_rom_read). The save memory is 32 KiB of RAM for now: the game
+ * The cartridge is the disc's ASSETS.BIN, which keeps what the game reads of the ROM as it is (platform.c,
+ * port_rom_read). The save memory is 32 KiB of RAM for now: the game
  * keeps its saves for as long as the console is on. A memory card is to come (docs/PS1.md, "What is left"). */
 typedef struct {
     uint16_t type;

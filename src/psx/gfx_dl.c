@@ -706,6 +706,7 @@ typedef struct {
 #define TEX_FLAG_STP 2
 #define TEX_FLAG_SWAP 4
 #define TEX_FLAG_IA16PAL 8
+#define TEX_FLAG_PS1NIB 16 /* 4-bit texels already in the PS1's order (the archive's CI textures, texstore.c) */
 
 #define TEX_SLOTS 512
 static TexEntry g_tex[TEX_SLOTS];
@@ -918,8 +919,13 @@ static int tex_upload(TexEntry *e) {
         if (e->mode == PSX_4BIT) {
             for (x = 0; x < hw; x++) {
                 uint8_t b0 = tex_byte(e, r, (uint32_t)x * 2), b1 = tex_byte(e, r, (uint32_t)x * 2 + 1);
-                /* the N64 keeps the first texel in the high nibble, the PS1 in the low one */
-                row[x] = (uint16_t)((b0 >> 4) | (b0 & 0xF) << 4 | (b1 >> 4) << 8 | (b1 & 0xF) << 12);
+
+                if (e->flags & TEX_FLAG_PS1NIB) {
+                    row[x] = (uint16_t)(b0 | b1 << 8);
+                } else {
+                    /* the N64 keeps the first texel in the high nibble, the PS1 in the low one */
+                    row[x] = (uint16_t)((b0 >> 4) | (b0 & 0xF) << 4 | (b1 >> 4) << 8 | (b1 & 0xF) << 12);
+                }
             }
         } else if (e->mode == PSX_8BIT) {
             for (x = 0; x < hw; x++) {
@@ -1026,6 +1032,9 @@ static int tex_upload_any(TexEntry *k) {
             t.stride = rowlen;
         } else {
             return 0;
+        }
+        if (k->siz == 0 && psx_tex_ps1_order(k->src)) {
+            t.flags |= TEX_FLAG_PS1NIB;
         }
         t.src = (uint32_t)g_fetch;
     }
