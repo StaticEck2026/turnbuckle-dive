@@ -1,0 +1,148 @@
+--- a/src/main/func_80008810.c
++++ b/src/main/func_80008810.c
+@@ -60,6 +60,11 @@
+ s32 osCartRomInit(void *);
+ #endif
+ 
++#ifdef TARGET_PSX
++/* PS1: the animations' metadata table lives in SPU RAM (src/psx/texstore.c); D_8007BD38 then holds its address
++ * there, which only psx_blob_read reads and releaseHeapBlock frees. */
++void *psx_blob_stash(void *block, u32 size);
++#endif
+ void func_80008810(void) {
+     s32 sp10[4];
+     s32 sp20[4];
+@@ -105,6 +110,9 @@
+     lookupResourceDescriptor(sp20, 0x20F);
+     D_8007BD38 = allocateHeap(sp20[2]);
+     func_80003684(sp30, 0x20F, D_8007BD38);
++#ifdef TARGET_PSX
++    D_8007BD38 = psx_blob_stash(D_8007BD38, sp20[2]);
++#endif
+     for (i = 0; i < 4; i++) {
+         D_800485A0[i] = allocateHeap(0x6200);
+ #ifdef TARGET_PC
+--- a/src/main/func_80008634.c
++++ b/src/main/func_80008634.c
+@@ -20,6 +20,11 @@
+ 
+ /* Looks up resource descriptor 0x20F, allocates its size and stashes the block
+  * in D_8007BD38. */
++#ifdef TARGET_PSX
++/* PS1: the animations' metadata table lives in SPU RAM (src/psx/texstore.c); D_8007BD38 then holds its address
++ * there, which only psx_blob_read reads and releaseHeapBlock frees. */
++void *psx_blob_stash(void *block, u32 size);
++#endif
+ void func_80008634(void) {
+     s32 buf1[4];
+     s32 buf2[4];
+@@ -29,4 +34,7 @@
+     v = allocateHeap(buf1[2]);
+     D_8007BD38 = v;
+     func_80003684(buf2, 0x20F, (s32)v);
++#ifdef TARGET_PSX
++    D_8007BD38 = psx_blob_stash(D_8007BD38, buf1[2]);
++#endif
+ }
+--- a/src/main/func_800085E4.c
++++ b/src/main/func_800085E4.c
+@@ -15,6 +15,10 @@
+ #endif
+ 
+ /* Return the high nibble of entity arg0's record byte in the table at D_8007BD38. */
++#ifdef TARGET_PSX
++/* PS1: the table may be in SPU RAM (src/psx/texstore.c): its bytes are read with psx_blob_read. */
++void psx_blob_read(void *dst, const void *base, s32 off, u32 n);
++#endif
+ u32 func_800085E4(s32 arg0) {
+ #ifdef TARGET_PC
+     /* PC: the stream's animation id is the field id of its record (Nw2AnimStream, common.h), which the N64 reads
+@@ -25,6 +29,14 @@
+      * 0xE39 (a slot with no animation yet holds -1) reaches back before the table; added to a 64-bit pointer as a u32
+      * it would reach 4 GB forward instead. As an s32 it is the same offset from the table as on the N64: the same
+      * record for a valid id, and the same distance before the table (not the same bytes) for an id below 0xE39. */
++#ifdef TARGET_PSX
++    {
++        u8 b;
++
++        psx_blob_read(&b, D_8007BD38, (s32)off, 1);
++        return b >> 4;
++    }
++#endif
+     return D_8007BD38[(s32)off] >> 4;
+ #else
+     u32 off = D_800706AC[(s16)arg0].f0 * 0x24 + 0xFFFDFFFC;
+--- a/src/main/decodeAnimationMetadata.c
++++ b/src/main/decodeAnimationMetadata.c
+@@ -15,6 +15,10 @@
+ /* Decodes the packed animation metadata for animation id arg1 (>= 0xE39) into
+  * the destination record: the source offset from the lookup table plus the
+  * unpacked bytes copied from the packed 36-byte source record. */
++#ifdef TARGET_PSX
++/* PS1: the table may be in SPU RAM (src/psx/texstore.c): its bytes are read with psx_blob_read. */
++void psx_blob_read(void *dst, const void *base, s32 off, u32 n);
++#endif
+ void decodeAnimationMetadata(void *arg0, s16 arg1) {
+     AnimDest *d=arg0; AnimSource *p; u8 *s; s32 i;
+     if(arg1>=0xE39) {
+@@ -28,6 +32,14 @@
+         d->b[0]=D_8006A2B2[i][0];
+         d->b[3]=D_8006A2B0[i][0]>>10;
+         s=p[arg1-0xE39].b;
++#ifdef TARGET_PSX
++        {
++            static AnimSource rec;
++
++            psx_blob_read(&rec, p, (arg1-0xE39)*(s32)sizeof(AnimSource), sizeof(rec));
++            s=rec.b;
++        }
++#endif
+         d->b[1]=s[1]>>7; d->b[2]=s[0]&15;
+         d->b[4]=s[3];d->b[5]=s[4];d->b[6]=s[18];d->b[7]=s[19];
+         d->b[8]=s[5];d->b[9]=s[6];d->b[10]=s[7];d->b[11]=s[8];
+--- a/src/main/func_8000AD00.c
++++ b/src/main/func_8000AD00.c
+@@ -42,6 +42,10 @@
+ #endif
+ void setIndexedS16Pair(s16, s16, s16, s16);
+ void func_80010200(s16, s16, f32);
++#ifdef TARGET_PSX
++/* PS1: the table may be in SPU RAM (src/psx/texstore.c): its bytes are read with psx_blob_read. */
++void psx_blob_read(void *dst, const void *base, s32 off, u32 n);
++#endif
+ void func_8000AD00(s32 arg0, u16 arg1)
+ {
+     s16 entity;
+@@ -58,6 +62,13 @@
+     f32 ft1;
+     f32 fv0;
+     u32 tq, tr, tu, tv;
++#ifdef TARGET_PSX
++    u8 rec[16]; /* the record's 8 pairs at +0x14, read from SPU RAM; s4 keeps its address for its low bits */
++    u8 *s4base;
++#define S4(i) rec[(s4 - s4base) + (i)]
++#else
++#define S4(i) s4[i]
++#endif
+     bias = -0x20004;
+     count = 0;
+     sh = arg0 << 16;
+@@ -76,12 +87,16 @@
+ #else
+     s4 = (((u8 *) D_8007BD38) + off) + 0x14;
+ #endif
++#ifdef TARGET_PSX
++    psx_blob_read(rec, D_8007BD38, off + 0x14, sizeof(rec));
++    s4base = s4;
++#endif
+     for (count = 0; count < 8; s4 += 2, count++)
+     {
+-        a1 = s4[1];
++        a1 = S4(1);
+         a0 = (u8) a1;
+         if (a0 == 0) continue;
+-        if (s4[0] != ((s16) arg1)) continue;
++        if (S4(0) != ((s16) arg1)) continue;
+         if (a0 < 0xBE)
+         {
+             if (D_8006E440 != 0) playEntitySound(sh >> 16, a1 | 0x100);

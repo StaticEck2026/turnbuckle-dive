@@ -35,8 +35,6 @@ uint32_t psx_frames(void);
 
 /* gfx.c: the picture. psx_gfx_init sets up the GPU; psx_gfx_submit takes one graphics task of the game's (its N64
  * display list, 8-byte commands); psx_gfx_frame draws the frame's tasks and shows it; psx_gfx_show_message puts a
-void psx_clear_framebuffers(void);
-void psx_log_status(void);
  * message on the screen and returns (port_fatal then stops). */
 void psx_gfx_init(void);
 void psx_gfx_begin_frame(void);
@@ -45,6 +43,22 @@ void psx_gfx_end_frame(void);
 void psx_gfx_show_message(const char *title, const char *text);
 void psx_clear_framebuffers(void);
 void psx_log_status(void);
+
+/* texstore.c: texels kept in the SPU's RAM (docs/PS1.md, "Textures in sound RAM"). */
+#define PSX_TEX_VBASE 0x80800000u /* the stored texels' addresses: PSX_TEX_VBASE + their place in SPU RAM */
+void psx_texstore_init(void);
+void *psx_tex_stash(void *block, uint32_t size);
+int psx_tex_freeing(void *block);
+uint32_t psx_tex_from_stub(uint32_t addr);
+int psx_tex_is_stored(uint32_t addr);
+uint32_t psx_tex_generation(uint32_t addr);
+void psx_tex_read(void *dst, uint32_t addr, uint32_t size);
+void *psx_blob_stash(void *block, uint32_t size);
+void psx_blob_read(void *dst, const void *base, int32_t off, uint32_t n);
+void psx_tex_drop(void *stored);
+void *psx_tex_edit_begin(void *stub);
+void psx_tex_edit_end(void *stub, void *copy);
+void psx_texstore_stats(uint32_t *used, uint32_t *objects);
 
 /* The game's functions the port calls. */
 void func_80013108(void); /* the boot loop */

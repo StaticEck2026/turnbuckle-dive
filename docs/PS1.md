@@ -108,18 +108,33 @@ What the port does to save memory:
 | The overlays' code | both in RAM | one at a time, from the disc | about 200 KiB |
 | The render-list records (`func_80001260`, patch 0003) | four | one: the port draws a list when it is submitted | 48 KiB |
 | The RSP's stack, yield and output buffers (patch 0003) | 0x400, 0xC00, 0x10008 bytes | 16 bytes each: no RSP | 69 KiB |
-| The scene's scratch pool (patch 0004) | 0x200 blocks of 0xB8 bytes | `PSX_SCENE_BLOCKS` (0x100) | 47 KiB |
+| The scene's scratch pool (patch 0004) | 0x200 blocks of 0xB8 bytes | `PSX_SCENE_BLOCKS`, 0x200 for now (a smaller pool stops the game with a message when a frame needs more) | |
 | The renderer's primitive arenas | — | 2 × 48 KiB | |
+| Textures' texels (patch 0005) | in the heap | in SPU RAM | about 300 KiB at boot |
+| The animations' metadata table (patch 0006) | in the heap | in SPU RAM | 141 KiB |
 
-Where boot still needs more than the heap has, measured in the emulator (the game stops before its first frame):
+### Textures in sound RAM
 
-| Allocation | Bytes | What |
-| :-- | :-- | :-- |
-| `func_80008810`: resource 0x20F | 141 KiB | the animations' metadata, read whole |
-| `func_80008810`: 4 × 0x6200 | 98 KiB | the four animation streams' buffers |
-| `func_800C1B24` | 64 KiB | overlay 1's display list, 0x2000 commands |
-| `func_8000670C`, `func_80004E08`, `func_80007020` | 125 KiB and growing | pictures, texels and palettes |
-| `initializeAssetSizeTable` | 2 × 30 KiB | the resources' size tables |
+The PS1's SPU has 512 KiB of RAM of its own, which nothing uses while the port plays no sound (`Mus*` are stubs).
+`src/psx/texstore.c` keeps there the data the game loads and then only reads, so that the heap does not have to:
+
+- **Texels.** A CI texture resource is an 8-byte header, which the game's code reads, then texels, which only the
+  RDP reads. Patch 0005 makes the three loaders (`func_80004E08`, and the shared texture caches of `func_80007020` and
+  `func_800074A4`) hand each resource to `psx_tex_stash`. That moves the texels to SPU RAM and gives the game a
+  16-byte stub instead: the header, a magic word and the texels' new address, `0x80800000` plus their place in SPU
+  RAM. The game's display lists still point the RDP at `stub + 8`. The renderer sees the stub there at `G_SETTIMG`
+  and uses the stored address instead. When it converts a texture into VRAM it reads the texels back by DMA
+  (`psx_tex_read`), and it tells stored textures apart by a generation number rather than by hashing their texels
+  every frame. The stubs come from a pool of their own: taken from the heap next to the 2 KiB blocks the resources
+  are loaded into, they split it into pieces too small to use. `func_80006E7C`, which mirrors a texture in place, edits a
+  copy (`psx_tex_edit_begin` and `psx_tex_edit_end`).
+- **The animations' metadata table** (resource 0x20F: 4017 records of 36 bytes). Patch 0006 stores it with
+  `psx_blob_stash`. Its three readers (`func_800085E4`, `decodeAnimationMetadata`, `func_8000AD00`) copy the bytes
+  they need with `psx_blob_read`, through a cache of 64-byte lines.
+
+`releaseHeapBlock` frees either as it frees a heap block. When SPU RAM is full, the data stays in the heap. Sound will
+need some of this RAM back. A CPU access to an address from `0x80800000` up is a bus error, so a game function that
+reads stored data, and that the patches miss, stops the game rather than reading the wrong bytes.
 
 ## The game's variables
 
@@ -220,12 +235,12 @@ The N64 pad maps onto a DualShock as follows:
   - the backface cull's sign;
   - the combiner's approximations;
   - fill rectangles on the depth buffer, which the renderer skips because the colour image is not a framebuffer.
-- **Memory: the game does not reach its first frame yet.** The boot runs, loads overlay 1 and sets up a scene, then
-  runs out of heap ([Memory](#memory) lists where it goes). What would free the most:
-  - pictures and texels resident in VRAM only, uploaded as they load, instead of kept in RAM;
-  - the animations' metadata (resource 0x20F, 141 KiB) read from the disc through a small cache, instead of whole;
-  - overlay 1's 0x2000-command display list cut to what a menu frame uses, once frames run and can be measured;
-  - the resource size tables kept as 16-bit sizes.
+- **Memory.** The largest heap users left at boot:
+  - the four animation streams' buffers (4 × 0x6200 bytes);
+  - overlay 1's 0x2000-command display list (64 KiB);
+  - the menus' pictures (`func_8000670C`);
+  - the resources' size tables (2 × 30 KiB).
+  A match loads more textures than SPU RAM holds; those then stay in the heap.
 - **Speed.**
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.

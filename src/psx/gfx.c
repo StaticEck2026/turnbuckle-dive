@@ -116,11 +116,13 @@ void psx_clear_framebuffers(void) {
 extern int16_t D_80047060; /* the scene's scratch blocks used this frame (func_80001694.s pool) */
 
 void psx_log_status(void) {
-    uint32_t total, used, peak;
+    uint32_t total, used, peak, spu, objs;
     GfxDlStats s;
 
     psx_heap_stats(&total, &used, &peak);
+    psx_texstore_stats(&spu, &objs);
     gfx_dl_stats(&s);
+    printf("td: spu %dK in %d textures\n", (int)(spu >> 10), (int)objs);
     printf("td: frame %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d unk %d pool %d\n",
            (int)psx_frames(), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
            (int)s.commands, (int)s.triangles, (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),

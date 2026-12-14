@@ -866,7 +866,15 @@ static uint32_t tex_hash(const TexEntry *e) {
     int rowbytes = ((e->w << e->siz) + 1) >> 1; /* 4 << siz bits per texel */
     int r, j;
 
-    for (r = 0; r < e->h; r++) {
+    if (psx_tex_is_stored(e->src)) {
+        /* stored texels never change: their generation tells them apart (texstore.c) */
+        h ^= psx_tex_generation(e->src) * 2654435761u;
+        rowbytes = 0;
+    }
+    if (e->pal && psx_tex_is_stored(e->pal)) {
+        return h ^ psx_tex_generation(e->pal) * 40503u;
+    }
+    for (r = 0; rowbytes > 0 && r < e->h; r++) {
         const uint8_t *row = (const uint8_t *)e->src + (uint32_t)r * e->stride;
 
         for (j = 0; j + 4 <= rowbytes; j += 4) {
@@ -991,6 +999,49 @@ static int tex_upload(TexEntry *e) {
     return 1;
 }
 
+/* tex_upload for texels or a palette in SPU RAM (texstore.c): they are read into g_fetch and g_fetch_pal first. */
+static uint32_t g_fetch[6144 / 4];
+static uint32_t g_fetch_pal[512 / 4];
+
+static int tex_upload_any(TexEntry *k) {
+    TexEntry t;
+    int res;
+
+    if (!psx_tex_is_stored(k->src) && !(k->pal && psx_tex_is_stored(k->pal))) {
+        return tex_upload(k);
+    }
+    t = *k;
+    if (psx_tex_is_stored(k->src)) {
+        uint32_t rowbytes = (((uint32_t)k->w << k->siz) + 1) >> 1;
+        uint32_t rowlen = (rowbytes + 7) & ~7u; /* the odd rows' interleave reads up to the next 8 bytes */
+        uint32_t span = (uint32_t)(k->h - 1) * k->stride + rowlen;
+        int r;
+
+        if (span <= sizeof(g_fetch)) {
+            psx_tex_read(g_fetch, k->src, span);
+        } else if (rowlen * k->h <= sizeof(g_fetch)) {
+            for (r = 0; r < k->h; r++) {
+                psx_tex_read((uint8_t *)g_fetch + r * rowlen, k->src + (uint32_t)r * k->stride, rowlen);
+            }
+            t.stride = rowlen;
+        } else {
+            return 0;
+        }
+        t.src = (uint32_t)g_fetch;
+    }
+    if (k->pal && psx_tex_is_stored(k->pal)) {
+        psx_tex_read(g_fetch_pal, k->pal, k->siz == 0 ? 32 : 512);
+        t.pal = (uint32_t)g_fetch_pal;
+    }
+    res = tex_upload(&t);
+    k->mode = t.mode;
+    k->tpage = t.tpage;
+    k->u0 = t.u0;
+    k->v0 = t.v0;
+    k->clut = t.clut;
+    return res;
+}
+
 static uint32_t tex_slot(const TexEntry *k) {
     uint32_t h = k->src * 2654435761u ^ k->pal * 40503u ^ (uint32_t)k->w << 16 ^ k->h ^
                  (uint32_t)(k->fmt << 5 | k->siz << 3 | k->flags) << 24 ^ k->stride * 977u;
@@ -1036,14 +1087,14 @@ static const TexEntry *tex_get(TexEntry *k) {
     }
     k->hash = tex_hash(k);
     k->frame = g_frame;
-    res = tex_upload(k);
+    res = tex_upload_any(k);
     if (res < 0) {
         /* VRAM is full: start again (the primitives still waiting in this pass are drawn first) */
         pass_flush();
         vram_reset();
         g_stats.cache_flushes++;
         slot = &g_tex[i];
-        res = tex_upload(k);
+        res = tex_upload_any(k);
     }
     if (res <= 0) {
         return NULL;
@@ -2084,7 +2135,7 @@ static void run_list(const uint32_t *cmd, uint32_t count) {
             g_timg.fmt = (w0 >> 21) & 7;
             g_timg.siz = (w0 >> 19) & 3;
             g_timg.width = (uint16_t)((w0 & 0xFFF) + 1);
-            g_timg.addr = seg_addr(w1);
+            g_timg.addr = psx_tex_from_stub(seg_addr(w1)); /* texels in SPU RAM (texstore.c) */
             break;
         case 0xFE: /* G_SETZIMG */
             break;

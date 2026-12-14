@@ -54,6 +54,7 @@ int main(void) {
     heap[2].start = _end;
     heap[2].end = STACK_BOTTOM;
     psx_heap_init(heap, 3);
+    psx_texstore_init();
     printf("td: the game starts\n");
 
     func_80013108();

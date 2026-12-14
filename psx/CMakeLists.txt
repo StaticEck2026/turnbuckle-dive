@@ -69,7 +69,7 @@ target_include_directories(td_psx_game PRIVATE ${TD_GAME_SRC}/include)
 # The PC port's game flags (the main CMakeLists.txt, td_game_code), on a 32-bit machine; -Os keeps the code within RAM.
 # PSX_SCENE_BLOCKS: the scene's scratch blocks a frame may take (cmake/patches/source-psx/0004), 0x200 on the N64.
 target_compile_definitions(td_psx_game PRIVATE TARGET_PC TARGET_PSX NON_MATCHING AVOID_UB F3DEX_GBI_2
-    PSX_SCENE_BLOCKS=0x100)
+    PSX_SCENE_BLOCKS=0x200)
 target_compile_options(td_psx_game PRIVATE ${TD_PSX_FLAGS} -Os -w -fno-strict-aliasing -fwrapv -fsigned-char
     -ffp-contract=off -fno-builtin-sinf -fno-builtin-cosf -ftrivial-auto-var-init=zero
     -Werror=implicit-function-declaration -Werror=int-conversion -Werror=pointer-to-int-cast
@@ -127,6 +127,7 @@ add_executable(tdive.elf
     ${TD_ROOT}/src/psx/sdk.c
     ${TD_ROOT}/src/psx/gfx.c
     ${TD_ROOT}/src/psx/gfx_dl.c
+    ${TD_ROOT}/src/psx/texstore.c
     ${TD_ROOT}/src/res_convert.c)
 add_dependencies(tdive.elf td_psx_game_vars)
 target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)

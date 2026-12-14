@@ -135,6 +135,13 @@ void port_heap_free(void *p) {
     if (p == NULL) {
         return;
     }
+    if (psx_tex_is_stored((uint32_t)p)) {
+        psx_tex_drop(p); /* data in SPU RAM (psx_blob_stash) */
+        return;
+    }
+    if (psx_tex_freeing(p)) {
+        return; /* a texture's stub, which gave its texels' place in SPU RAM back */
+    }
     if (b->magic != HEAP_MAGIC || !(b->size & 1)) {
         port_fatal("releaseHeapBlock: %p is not a block in use", p);
     }
