@@ -23,13 +23,36 @@
 
 extern uint8_t _end[];
 extern uint8_t td_main_lo[], td_main_hi[], td_overlays_lo[], td_overlays_hi[];
+extern uint8_t D_800487F0[]; /* the song buffer: no music yet (cmake/patches/source-psx/0008), so it is heap */
 
 #define SDK_HEAP_START ((uint8_t *)0x80010000)
 #define SDK_HEAP_SIZE 0x8000u
 #define STACK_BOTTOM ((uint8_t *)0x801F8000)
 
+/* 1 when the machine has 8 MiB of RAM (a development console, or an emulator set to emulate one): on a retail PS1 the
+ * 2 MiB repeat every 2 MiB, so a word written 2 MiB above another lands on it. */
+static volatile uint32_t g_probe;
+
+static int has_8mb(void) {
+    volatile uint32_t *above = (volatile uint32_t *)((uint32_t)&g_probe + 0x200000u);
+    uint32_t keep;
+    int big;
+
+    g_probe = 0x12345678u;
+    keep = *above;
+    *above = 0x9ABCDEF0u;
+    big = g_probe == 0x12345678u;
+    if (big) {
+        *above = keep;
+    } else {
+        g_probe = 0;
+    }
+    return big;
+}
+
 int main(void) {
-    PsxRange heap[3];
+    PsxRange heap[5];
+    int ranges = 4;
 
     /* The SDK's malloc gets a small region of its own; the startup code gave it all of RAM above the program. */
     InitHeap(SDK_HEAP_START, SDK_HEAP_SIZE);
@@ -53,7 +76,16 @@ int main(void) {
     heap[1].end = td_overlays_lo;
     heap[2].start = _end;
     heap[2].end = STACK_BOTTOM;
-    psx_heap_init(heap, 3);
+    heap[3].start = D_800487F0;
+    heap[3].end = D_800487F0 + 0x8000;
+    if (has_8mb()) {
+        /* a development console's other 6 MiB: the game's 2 MiB of N64 heap fit there whole */
+        heap[4].start = (uint8_t *)0x80200000;
+        heap[4].end = (uint8_t *)0x80800000;
+        ranges = 5;
+        printf("td: 8 MiB of RAM\n");
+    }
+    psx_heap_init(heap, ranges);
     psx_texstore_init();
     printf("td: the game starts\n");
 

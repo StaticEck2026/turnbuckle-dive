@@ -49,8 +49,12 @@ The `psx` preset configures the root `CMakeLists.txt` with `TD_PSX=ON` and the t
 OpenBIOS that comes with it (`make -C src/mips/openbios PREFIX=mipsel-linux-gnu FORMAT=elf32-tradlittlemips`), then:
 
 ```
-pcsx-redux -no-ui -run -bios openbios.bin -iso build/psx/disc/turnbuckle-dive.cue
+pcsx-redux -8mb -no-ui -run -bios openbios.bin -iso build/psx/disc/turnbuckle-dive.cue
 ```
+
+`-8mb` emulates a development console's 8 MiB of RAM, which the game needs for now ([2 MiB and 8 MiB](#2-mib-and-8-mib)).
+In DuckStation the setting is Console, "Enable 8MB RAM (Dev Console)". Without a window, PCSX-Redux draws nothing, so
+look at the picture in a run with its window.
 
 The port writes its progress to the TTY (the emulator's standard output): `td: the game starts`, each overlay it
 loads, and every 60 frames a line with the heap's use, the renderer's counts and the scene pool's use
@@ -109,9 +113,20 @@ What the port does to save memory:
 | The render-list records (`func_80001260`, patch 0003) | four | one: the port draws a list when it is submitted | 48 KiB |
 | The RSP's stack, yield and output buffers (patch 0003) | 0x400, 0xC00, 0x10008 bytes | 16 bytes each: no RSP | 69 KiB |
 | The scene's scratch pool (patch 0004) | 0x200 blocks of 0xB8 bytes | `PSX_SCENE_BLOCKS`, 0x200 for now (a smaller pool stops the game with a message when a frame needs more) | |
-| The renderer's primitive arenas | — | 2 × 48 KiB | |
-| Textures' texels (patch 0005) | in the heap | in SPU RAM | about 300 KiB at boot |
+| The renderer's primitive arena | — | one of 48 KiB: a frame waits for the GPU to finish the last | |
+| Textures' texels (patch 0005) | in the heap | in SPU RAM, at their own size | about 300 KiB at boot |
 | The animations' metadata table (patch 0006) | in the heap | in SPU RAM | 141 KiB |
+| The resources' offset and size tables (patch 0007) | in the heap | in SPU RAM | 60 KiB |
+| The song buffer `D_800487F0` (patch 0008) | 32 KiB of BSS | heap: no music player yet, so no song is loaded | 32 KiB |
+
+### 2 MiB and 8 MiB
+
+At boot the game builds a front-end scene that, measured in the emulator, takes about 790 KiB of heap at its peak
+with SPU RAM full (about 507 KiB of stored data). A retail PS1 leaves the port about 737 KiB of heap, so there the
+game stops with `allocateHeap: no memory` before its first frame. A development console has 8 MiB of RAM, and
+DuckStation and PCSX-Redux can emulate one. `main` tests for the extra RAM at boot (on a retail console the 2 MiB
+repeat, so a word written 2 MiB higher lands on the first), and gives the extra 6 MiB to the heap when it is there.
+The same disc then runs: the boot reaches overlay 1 and draws frames.
 
 ### Textures in sound RAM
 
@@ -240,7 +255,8 @@ The N64 pad maps onto a DualShock as follows:
   - overlay 1's 0x2000-command display list (64 KiB);
   - the menus' pictures (`func_8000670C`);
   - the resources' size tables (2 × 30 KiB).
-  A match loads more textures than SPU RAM holds; those then stay in the heap.
+  A match loads more textures than SPU RAM holds; those then stay in the heap. To run on a retail PS1 the front end
+  needs about 60 KiB more; a match will need much more.
 - **Speed.**
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.

@@ -33,7 +33,8 @@
 #include "psx.h"
 
 /* ---------------------------------------------------------------------------------------------------------------
- * The frame's GPU list. Packets live in one of two arenas (one is drawn while the other is filled). A packet is a
+ * The frame's GPU list. Packets live in one arena, which the next frame reuses once the GPU has drawn it (RAM is too
+ * short for a second one, which would let the CPU build a frame while the GPU draws the last). A packet is a
  * header word (its length in words << 24 | the next packet's address) and its GP0 words. */
 
 #define ARENA_BYTES (48 * 1024) /* a menu frame uses less; a frame that fills it drops what is left (GfxDlStats.dropped) */
@@ -42,12 +43,11 @@
 #define N64_W 480
 #define N64_H 240
 
-static uint32_t g_arena[2][ARENA_WORDS];
+static uint32_t g_arena[ARENA_WORDS];
 static uint32_t *g_ap;
 static uint32_t *g_aend;
 static uint32_t *g_head;
 static uint32_t *g_tail;
-static int g_buf;
 static int g_fb_x;
 static int g_fb_y;
 static uint32_t g_frame;
@@ -2213,12 +2213,12 @@ void gfx_dl_init(void) {
 }
 
 void gfx_dl_begin(int x, int y) {
-    g_buf = !g_buf;
+    DrawSync(0); /* the GPU may still be reading the last frame's packets */
     g_fb_x = x;
     g_fb_y = y;
     g_frame++;
-    g_ap = g_arena[g_buf];
-    g_aend = g_arena[g_buf] + ARENA_WORDS;
+    g_ap = g_arena;
+    g_aend = g_arena + ARENA_WORDS;
     memset(&g_stats, 0, sizeof(g_stats));
     g_head = pkt_alloc(0);
     g_tail = g_head;
@@ -2234,7 +2234,7 @@ void gfx_dl_run(const void *list, uint32_t count) {
 
 uint32_t *gfx_dl_end(void) {
     pass_flush();
-    g_stats.arena_used = (uint32_t)((g_ap - g_arena[g_buf]) * 4);
+    g_stats.arena_used = (uint32_t)((g_ap - g_arena) * 4);
     g_last_stats = g_stats;
     return g_head;
 }

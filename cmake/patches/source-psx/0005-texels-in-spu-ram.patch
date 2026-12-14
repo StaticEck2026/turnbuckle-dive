@@ -12,7 +12,7 @@
  void func_80004E08(LoadObj *obj, s16 id1, s16 id2) {
      s32 desc1[4];
      s32 desc2[4];
-@@ -55,6 +60,21 @@
+@@ -55,6 +60,19 @@
  
      if (id1) {
          lookupResourceDescriptor(desc1, id1);
@@ -22,10 +22,8 @@
 +        if (obj->resource1 != 0) {
 +            releaseHeapBlock(obj->resource1);
 +        }
-+        if (desc1[2] < 0x808) {
-+            desc1[2] = 0x808;
-+        }
-+        obj->resource1 = allocateHeap(desc1[2]);
++        /* the texels' own size goes to SPU RAM, not the N64's least block of 0x808 bytes */
++        obj->resource1 = allocateHeap(desc1[2] < 0x808 ? 0x808 : desc1[2]);
 +        func_80003684(scratch, id1, obj->resource1);
 +        obj->resource1 = psx_tex_stash(obj->resource1, desc1[2]);
 +    }

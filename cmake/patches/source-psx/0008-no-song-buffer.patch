@@ -1,0 +1,19 @@
+--- a/src/main/func_8000E55C.c
++++ b/src/main/func_8000E55C.c
+@@ -37,10 +37,16 @@
+                 id=D_80030D0C[index];
+                 D_80036748=index;
+                 sound=id;
++#ifdef TARGET_PSX
++                /* PS1: no music player yet, so the song is not loaded, and its 32 KiB buffer D_800487F0 is part of
++                 * the heap (src/psx/main.c). */
++                (void)buffer; (void)sound;
++#else
+                 if(id>0) {
+                     func_80003684(buffer,sound,D_800487F0);
+                     func_8000337C(D_800487F0);
+                 }
++#endif
+             } else {
+                 D_80036748=0;
+                 func_800033C0(duration);
