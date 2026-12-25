@@ -165,11 +165,15 @@ static inline void digest(const uint32_t *m, uint32_t *h1, uint32_t *h2) {
     uint32_t x = *h1, y = *h2;
     int i;
 
-    for (i = 0; i < 16; i++) {
-        uint32_t w = m[i];
-
-        x = ((x << 5) | (x >> 27)) ^ w;
-        y = y + w + (y << 3) + (x >> 7);
+    for (i = 0; i < 16; i += 4) {
+        x = ((x << 5) | (x >> 27)) ^ m[i];
+        y += x;
+        x = ((x << 5) | (x >> 27)) ^ m[i + 1];
+        y += x;
+        x = ((x << 5) | (x >> 27)) ^ m[i + 2];
+        y += x;
+        x = ((x << 5) | (x >> 27)) ^ m[i + 3];
+        y = y + x + (y << 3);
     }
     *h1 = x;
     *h2 = y;
@@ -375,4 +379,55 @@ void psx_light_vertices(const uint32_t *world, LitVtx *v, uint32_t count, const 
         }
         v->alpha = (uint8_t)value;
     }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * guMtxF2L (patch 0013): a matrix of floats as the N64's fixed point, sixteen high halves and then sixteen low ones.
+ * The game's is sixteen float products with 65536 and sixteen conversions, for every object drawn; a float times
+ * 65536 toward zero is its bits moved, so this gives the same words. */
+void psx_mtx_f2l(const uint32_t *in, uint32_t *out) {
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        uint32_t v0 = (uint32_t)fx_of(in[i * 2], 16), v1 = (uint32_t)fx_of(in[i * 2 + 1], 16);
+
+        out[i] = (v0 & 0xFFFF0000u) | (v1 >> 16);
+        out[8 + i] = (v0 << 16) | (v1 & 0xFFFFu);
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * The arc tangent of x for |x| <= 1 (patch 0013). The game's func_80003A3C, its atan2, takes it as a continued fraction
+ * of eight steps, each two products, a division and two conversions, and a match asks for some dozens a frame. This
+ * is Abramowitz and Stegun's polynomial 4.4.49 (within 2e-8) in 2.30 fixed point. */
+uint32_t psx_atan_unit(uint32_t x) {
+    uint32_t e = (x >> 23) & 0xFF, m = (x & FRACTION) | IMPLICIT, sign = x & SIGN, s, top;
+    int32_t y, z, p;
+
+    if (e < 127 - 12 || e == 255) {
+        return x; /* atan x is x to a float's precision for a tiny x */
+    }
+    y = e >= 127 ? 0x40000000 : (int32_t)(e >= 120 ? m << (e - 120) : m >> (120 - e));
+    z = mulq(y, y);
+    p = Q30(0.0028662257);
+    p = mulq(p, z) - Q30(0.0161657367);
+    p = mulq(p, z) + Q30(0.0429096138);
+    p = mulq(p, z) - Q30(0.0752896400);
+    p = mulq(p, z) + Q30(0.1065626393);
+    p = mulq(p, z) - Q30(0.1420889944);
+    p = mulq(p, z) + Q30(0.1999355085);
+    p = mulq(p, z) - Q30(0.3333314528);
+    p = mulq(p, z) + 0x40000000;
+    s = (uint32_t)mulq(y, p); /* 2.30, 0 to pi / 4 */
+    if (s == 0) {
+        return sign;
+    }
+    for (top = 29; !(s & (1u << top)); top--) {
+    }
+    if (top > 23) {
+        s = (s + (1u << (top - 24))) >> (top - 23);
+    } else {
+        s <<= 23 - top;
+    }
+    return sign | (((top + 127 - 30) << 23) + (s - IMPLICIT));
 }

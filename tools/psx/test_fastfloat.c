@@ -1,5 +1,5 @@
 /* test_fastfloat.c: checks src/psx/fastfloat.c's __mulsf3, __addsf3, sqrtf and psx_mtx_mul against the host's FPU, bit for bit,
- * its sine and cosine to within 2e-7, and its light for a vertex to within one step in 255.
+ * its sine and cosine to within 2e-7, its arc tangent to within 1e-7, its fixed-point matrix to the bit, and its light for a vertex to within one step in 255.
  *
  *     cc -O2 -fno-builtin -o test_fastfloat tools/psx/test_fastfloat.c -lm && ./test_fastfloat
  *
@@ -129,6 +129,35 @@ int main(void) {
         printf("sine and cosine: worst error %.3g\n", worst);
         if (worst > 2e-7) bad++;
         if (psx_sinf(0) != 0 || psx_sinf(0x80000000) != 0x80000000 || psx_cosf(0) != 0x3F800000) { printf("sin 0 or cos 0\n"); bad++; }
+    }
+    {
+        /* the arc tangent, and the matrix as fixed point against the game's loop */
+        double worst = 0;
+        int t, k;
+
+        for (t = -1000000; t <= 1000000; t++) {
+            float x = (float)t / 1000000.0f;
+            double e = fabs((double)f(psx_atan_unit(u(x))) - atan((double)x));
+
+            if (e > worst) worst = e;
+        }
+        printf("arc tangent: worst error %.3g\n", worst);
+        if (worst > 1e-7) bad++;
+        for (t = 0; t < 200000; t++) {
+            uint32_t in[16], out[16];
+
+            for (k = 0; k < 16; k++) in[k] = rnd() % 5 == 0 ? 0 : (rnd() & 0x807FFFFF) | ((108 + rnd() % 33) << 23);
+            psx_mtx_f2l(in, out);
+            for (k = 0; k < 16; k++) {
+                volatile float v = f(in[k]) * 65536.0f;
+                int32_t want = (int32_t)v;
+                int32_t got = (int32_t)((out[k / 2] << ((k & 1) ? 16 : 0) & 0xFFFF0000u) |
+                                        ((out[8 + k / 2] >> ((k & 1) ? 0 : 16)) & 0xFFFFu));
+
+                if (got != want) { printf("f2l %08X: %08X, not %08X\n", in[k], got, want); bad++; break; }
+            }
+            if (bad) break;
+        }
     }
     {
         /* the models' light against the game's loop in floats: a rotation and a scale, a unit light */

@@ -1,0 +1,71 @@
+--- a/src/main/func_80003A3C.c
++++ b/src/main/func_80003A3C.c
+@@ -16,6 +16,9 @@
+ extern f64 D_8003B0D8;
+ extern f64 D_8003B0E0;
+ extern f64 D_8003B0E8;
++#ifdef TARGET_PSX
++f32 psx_atan_unit(f32 x);
++#endif
+ f32 func_80003A3C(f32 arg0, f32 arg1)
+ {
+     s32 sign;
+@@ -50,11 +53,17 @@
+         {
+             sign = 0;
+         }
++#ifdef TARGET_PSX
++        /* PS1: the arc tangent in integers (src/psx/fastfloat.c), in place of the continued fraction */
++        arg0 = psx_atan_unit(arg0);
++        value = 0.0f;
++#else
+         value = 0.0f;
+         for (i = 8, j = 17; i > 0; j -= 2, i--)
+         {
+             value = (((i * i) * arg0) * arg0) / (j + value);
+         }
++#endif
+ 
+         if (sign > 0)
+         {
+@@ -90,11 +99,17 @@
+         {
+             sign = 0;
+         }
++#ifdef TARGET_PSX
++        /* PS1: the arc tangent in integers (src/psx/fastfloat.c), in place of the continued fraction */
++        arg0 = psx_atan_unit(arg0);
++        value = 0.0f;
++#else
+         value = 0.0f;
+         for (i = 8, j = 17; i > 0; j -= 2, i--)
+         {
+             value = (((i * i) * arg0) * arg0) / (j + value);
+         }
++#endif
+ 
+         if (sign > 0)
+         {
+--- a/src/main/guMtxF2L.c
++++ b/src/main/guMtxF2L.c
+@@ -8,6 +8,15 @@
+ 
+ /* Converts the 4x4 float matrix in into the 2x4 fixed-point word/halfword
+  * layout at out (16.16 values split across two word arrays). */
++#ifdef TARGET_PSX
++/* PS1: no FPU. A float times 65536 toward zero is its bits moved: the port's does that (src/psx/fastfloat.c) and
++ * gives the same words. */
++void psx_mtx_f2l(f32 *in, s32 *out);
++
++void guMtxF2L(f32 *in, s32 *out) {
++    psx_mtx_f2l(in, out);
++}
++#else
+ void guMtxF2L(f32 *in, s32 *out) {
+     s32 *p = out;
+     s32 *q = out + 8;
+@@ -29,3 +38,4 @@
+         }
+     }
+ }
++#endif
