@@ -81,9 +81,10 @@ int main(void) {
     if (has_8mb()) {
         /* a development console's other 6 MiB: the game's 2 MiB of N64 heap fit there whole */
         heap[4].start = (uint8_t *)0x80200000;
-        /* 256 bytes short of the end: the heap hands out a range's top first, and the game reads a little past some
-         * of its blocks, which on the N64 reads the next one but here would read past the RAM */
-        heap[4].end = (uint8_t *)0x807FFF00;
+        /* the top 1.5 MiB is the disc reader's page cache. The heap hands out a range's top first, and the game reads
+         * a little past some of its blocks, which on the N64 reads the next one: here that is the cache. */
+        heap[4].end = (uint8_t *)0x80680000;
+        psx_rom_cache(heap[4].end, 0x807FFF00u - 0x80680000u);
         ranges = 5;
         printf("td: 8 MiB of RAM\n");
     }

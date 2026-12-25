@@ -25,6 +25,20 @@ _Noreturn void port_fatal(const char *fmt, ...) {
     vsnprintf(message, sizeof(message), fmt, args);
     va_end(args);
     printf("Turnbuckle Dive stopped: %s\n", message);
+    {
+        /* where from, for the map file: the caller, and what on the stack looks like a return address */
+        const uint32_t *sp = (const uint32_t *)__builtin_frame_address(0);
+        int i, shown = 0;
+
+        printf("td: stopped from %p; stack:", __builtin_return_address(0));
+        for (i = 0; i < 512 && shown < 12 && (uintptr_t)(sp + i) < 0x801FFFF0u; i++) {
+            if (sp[i] >= 0x80010000u && sp[i] < 0x80200000u && (sp[i] & 3) == 0) {
+                printf(" %08X", (unsigned)sp[i]);
+                shown++;
+            }
+        }
+        printf("\n");
+    }
     psx_gfx_show_message("Turnbuckle Dive stopped", message);
     for (;;) {
     }
@@ -207,6 +221,8 @@ static uint32_t g_entry[ENTRY_WORDS];
  * A command sent while the pause's interrupt is still to come is then cut in two by it: the handler empties the
  * parameter buffer under the command, the drive answers "wrong number of parameters", and the SDK's state and the
  * drive's no longer agree. So nothing is sent until the pause is over; the wait is by the retrace counter. */
+static uint32_t g_cd_reads; /* for the status line */
+
 static void cd_idle(void) {
     int until = VSync(-1) + 300;
 
@@ -218,6 +234,7 @@ static void cd_read(uint32_t sector, uint32_t count, void *dst) {
     CdlLOC loc;
     int tries;
 
+    g_cd_reads++;
     for (tries = 0; tries < 8; tries++) {
         cd_idle();
         CdIntToPos(g_rom_lba + (int)sector, &loc);
@@ -252,12 +269,108 @@ static const uint8_t *cached_sector(uint32_t sector) {
     return (const uint8_t *)g_win[oldest].data;
 }
 
+/* ---- The page cache of a machine with 8 MiB ----
+ * The game reads its cartridge as if it were memory: a menu plays a flip-book by loading a picture, drawing it and
+ * giving it back, every frame, and an animation is read a few bytes at a time from wherever its frame is. A cartridge
+ * answers at once; a CD seeks, a tenth of a second or more each time, and the four windows above hold too little to
+ * spare many. With 8 MiB there is room for more: psx_rom_cache gives the reader a range of RAM, which it cuts into
+ * pages of PAGE_SECTORS sectors, at whole multiples of that in the file, and every read then goes through them. The
+ * pages a read lacks, up to RUN_PAGES in a row, come from the disc in one CdRead into a buffer at the range's start
+ * and are copied to the least recently used pages. */
+#define PAGE_SECTORS 4u
+#define PAGE (PAGE_SECTORS * SECTOR)
+#define RUN_PAGES 8u
+
+static struct Page {
+    int32_t page; /* the file's page it holds, or -1 */
+    uint32_t used;
+} *g_page;
+static uint8_t *g_page_data, *g_run;
+static uint32_t g_pages, g_page_last;
+
+void psx_rom_cache(void *mem, uint32_t bytes) {
+    uint32_t i;
+
+    g_run = mem;
+    g_page = (struct Page *)(g_run + RUN_PAGES * PAGE);
+    g_pages = (bytes - RUN_PAGES * PAGE) / (PAGE + sizeof(struct Page));
+    g_page_data = (uint8_t *)(g_page + g_pages);
+    for (i = 0; i < g_pages; i++) {
+        g_page[i].page = -1;
+        g_page[i].used = 0;
+    }
+}
+
+uint32_t psx_cd_reads(void) {
+    return g_cd_reads;
+}
+
+static int page_find(uint32_t page) {
+    uint32_t i;
+
+    if ((uint32_t)g_page[g_page_last].page == page) {
+        return (int)g_page_last;
+    }
+    for (i = 0; i < g_pages; i++) {
+        if ((uint32_t)g_page[i].page == page) {
+            g_page_last = i;
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void paged_read(uint8_t *out, uint32_t src, uint32_t size) {
+    uint32_t sectors = (g_rom_size + SECTOR - 1) / SECTOR;
+
+    while (size > 0) {
+        uint32_t page = src / PAGE, at = src % PAGE;
+        uint32_t n = PAGE - at < size ? PAGE - at : size;
+        int slot = page_find(page);
+
+        if (slot < 0) {
+            uint32_t last = (src + size - 1) / PAGE, run = 1, count, i;
+
+            while (page + run <= last && run < RUN_PAGES && page_find(page + run) < 0) {
+                run++;
+            }
+            count = run * PAGE_SECTORS;
+            if (count > sectors - page * PAGE_SECTORS) {
+                count = sectors - page * PAGE_SECTORS;
+            }
+            cd_read(page * PAGE_SECTORS, count, g_run);
+            for (i = 0; i < run; i++) {
+                uint32_t j, oldest = 0;
+
+                for (j = 1; j < g_pages; j++) {
+                    if (g_page[j].used < g_page[oldest].used) {
+                        oldest = j;
+                    }
+                }
+                memcpy(g_page_data + oldest * PAGE, g_run + i * PAGE, PAGE);
+                g_page[oldest].page = (int32_t)(page + i);
+                g_page[oldest].used = ++g_win_clock;
+            }
+            slot = page_find(page);
+        }
+        g_page[slot].used = ++g_win_clock;
+        memcpy(out, g_page_data + (uint32_t)slot * PAGE + at, n);
+        out += n;
+        src += n;
+        size -= n;
+    }
+}
+
 void psx_asset_read(void *dst, uint32_t src, uint32_t size) {
     uint8_t *out = dst;
 
     if (src > g_rom_size || size > g_rom_size - src) {
         port_fatal("psx_asset_read: 0x%X bytes at 0x%X, outside ASSETS.BIN's 0x%X", (unsigned)size, (unsigned)src,
                    (unsigned)g_rom_size);
+    }
+    if (g_pages != 0) {
+        paged_read(out, src, size);
+        return;
     }
     while (size > 0) {
         uint32_t sector = src / SECTOR;

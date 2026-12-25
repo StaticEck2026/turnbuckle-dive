@@ -1,0 +1,33 @@
+--- a/include/port.h
++++ b/include/port.h
+@@ -357,7 +357,12 @@
+  * - RES_KEY_ID(id): the key of resource id (N64: id | 0x40000000).
+  * - RES_KEY_NAME(p): the key of the name at p (N64: (u32)p). */
+ typedef uintptr_t ResKey;
++#ifdef TARGET_PSX
++/* PS1: a pointer is 32 bits, as on the N64, and the game's data is at its N64 addresses, so the tag is the N64's. */
++#define RES_KEY_ID_TAG ((ResKey)0x40000000u)
++#else
+ #define RES_KEY_ID_TAG ((ResKey)1 << 62)
++#endif
+ #define RES_KEY_IS_ID(k) (((ResKey)(k) & RES_KEY_ID_TAG) != 0)
+ #define RES_KEY_ID(id) (RES_KEY_ID_TAG | ((u32)(id) & 0x3FFFFFFFu))
+ static inline ResKey port_res_key_name(const void *name) {
+@@ -385,9 +390,17 @@
+  * - MENU_KEY_NAME(p): the key of the name at p (N64: (s32)p).
+  * - MENU_KEY_ID(id): the key of resource id in the resource-name cache (N64: id | 0xC0000000). */
+ typedef uintptr_t MenuKey;
++#ifdef TARGET_PSX
++/* PS1: the N64's keys. A key of the resource-name cache is negative as an s32: an address (the heap and the game's
++ * data are at 0x80000000 and up) or an id tagged 0xC0000000, whose bit 0x40000000 is RES_KEY_ID_TAG. */
++#define MENU_KEY_NUMBER_END 0x80000000u
++#define MENU_KEY_IS_RES(k) ((MenuKey)(k) >= MENU_KEY_NUMBER_END)
++#define MENU_KEY_ID(id) ((MenuKey)(RES_KEY_ID(id) | 0x80000000u))
++#else
+ #define MENU_KEY_NUMBER_END 0x40000000u
+ #define MENU_KEY_IS_RES(k) ((MenuKey)(k) >= MENU_KEY_NUMBER_END)
+ #define MENU_KEY_ID(id) ((MenuKey)RES_KEY_ID(id))
++#endif
+ static inline MenuKey port_menu_key_name(const void *name) {
+     if ((MenuKey)name < MENU_KEY_NUMBER_END || ((MenuKey)name & RES_KEY_ID_TAG)) {
+         port_fatal("MENU_KEY_NAME: the name at %p could be taken for a number or an id (docs/port.md)", name);

@@ -116,6 +116,8 @@ void psx_clear_framebuffers(void) {
 extern int16_t D_80047060; /* the scene's scratch blocks used this frame (func_80001694.s pool) */
 extern int16_t D_80047062; /* the scene's objects this frame (func_80001544) */
 
+static uint32_t g_cd_seen; /* disc reads at the last status line */
+
 void psx_log_status(void) {
     uint32_t total, used, peak, spu, objs, mtx_done, mtx_skipped;
     GfxDlStats s;
@@ -125,9 +127,10 @@ void psx_log_status(void) {
     gfx_dl_stats(&s);
     psx_mtx_stats(&mtx_done, &mtx_skipped); /* since the last line */
     printf("td: spu %dK in %d textures\n", (int)(spu >> 10), (int)objs);
-    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d fb %d unk %d pool %d objs %d mtx %d+%d\n",
+    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d fb %d unk %d pool %d objs %d mtx %d+%d cd %d\n",
            (int)psx_frames(), VSync(-1), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
            (int)s.commands, (int)s.triangles, (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),
            (int)s.dropped, (int)s.fb_reads, (int)s.unknown, (int)D_80047060, (int)D_80047062, (int)mtx_done,
-           (int)mtx_skipped);
+           (int)mtx_skipped, (int)(psx_cd_reads() - g_cd_seen));
+    g_cd_seen = psx_cd_reads();
 }

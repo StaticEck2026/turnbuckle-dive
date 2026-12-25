@@ -231,6 +231,18 @@ At run time (`src/psx/platform.c`):
 For WCW/nWo Revenge USA the archive is about 22 MiB: 14 MiB of the ROM kept as it is in 52 ranges, 5 MiB of
 resources unpacked or converted, and 1,251 CI textures (1,031 of them 4-bit).
 
+### The page cache (8 MiB)
+
+The game reads its cartridge as if it were memory: one menu plays a flip-book by loading a picture, drawing it and
+giving it back every frame. On a CD each of those is a seek. A machine with 8 MiB gives the disc reader its top
+1.5 MiB (`psx_rom_cache`), cut into 8 KiB pages that every read goes through; up to eight missing pages in a row
+come in one read. With it the boot reaches its first frame 8 s after the game starts (23 s without), and the
+flip-book menu reads nothing once it has gone round. The status line's `cd` is the number of disc reads since the
+last line. A 2 MiB machine keeps the four small windows.
+
+`cd_read` waits for the drive to be idle before and after each read: PSn00bSDK ends a read with a pause it does not
+wait out, and a command sent into the pause's interrupt is lost.
+
 ## From power-on to the game
 
 `src/psx/main.c`:

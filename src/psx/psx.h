@@ -27,6 +27,8 @@ typedef struct {
 void psx_heap_init(const PsxRange *ranges, int count);
 void psx_heap_stats(uint32_t *total, uint32_t *used, uint32_t *peak);
 void psx_rom_open(void);
+void psx_rom_cache(void *mem, uint32_t bytes); /* 8 MiB: RAM for the disc reader's page cache */
+uint32_t psx_cd_reads(void);
 void psx_read_file(const char *name, void *dst, uint32_t size);
 void psx_load_section(int overlay);
 int psx_overlay(void);
