@@ -24,6 +24,7 @@
  *
  * When the SPU's RAM is full, psx_tex_stash and psx_blob_stash leave the data in the heap as it is. */
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <psxspu.h>
@@ -166,6 +167,9 @@ void *psx_tex_load(uint32_t id) {
     if (at < 0) {
         return NULL;
     }
+#ifdef PSX_LOG_LOADS
+    printf("td: load t %X\n", (unsigned)id); /* for tools/psx/load_order.py */
+#endif
     stub = stub_take();
     /* The archive has the header just before the texels (tools/psx/make_assets.py): one read for both, through a
      * passing heap block, or else in pieces through the bounce buffer. */

@@ -130,6 +130,12 @@ add_executable(tdive.elf
     ${TD_ROOT}/src/psx/texstore.c)
 add_dependencies(tdive.elf td_psx_game_vars)
 target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)
+# TD_PSX_LOG_LOADS: the program names every resource it loads on the TTY, for tools/psx/load_order.py, which writes the
+# order that tools/psx/make_assets.py lays the disc's archive out in.
+option(TD_PSX_LOG_LOADS "Log every resource load on the TTY (for tools/psx/load_order.py)" OFF)
+if(TD_PSX_LOG_LOADS)
+    target_compile_definitions(tdive.elf PRIVATE PSX_LOG_LOADS)
+endif()
 target_link_options(tdive.elf PRIVATE -nostdlib -static -G0 -Wl,-n -Wl,--gc-sections -Wl,--no-warn-mismatch
     -Wl,-Map=${CMAKE_BINARY_DIR}/tdive.map -L${CMAKE_BINARY_DIR} -T ${TD_ROOT}/src/psx/psx.ld)
 set_property(TARGET tdive.elf APPEND PROPERTY LINK_DEPENDS ${TD_ROOT}/src/psx/psx.ld ${CMAKE_BINARY_DIR}/game_vars.ld)

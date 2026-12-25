@@ -388,6 +388,9 @@ int32_t port_res_read(uint32_t id, void *buf, int32_t size) {
         port_fatal("port_res_read: resource 0x%X is 0x%X bytes, not 0x%X", (unsigned)id, (unsigned)e[1],
                    (unsigned)size);
     }
+#ifdef PSX_LOG_LOADS
+    printf("td: load r %X\n", (unsigned)id); /* for tools/psx/load_order.py */
+#endif
     psx_asset_read(buf, at, (uint32_t)size);
     return 1;
 }

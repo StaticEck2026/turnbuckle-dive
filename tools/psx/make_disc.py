@@ -142,7 +142,8 @@ def main() -> int:
     (files / "OVL2.BIN").write_bytes(overlay_code(elf, ".ovl2"))
     (files / "SYSTEM.CNF").write_bytes(SYSTEM_CNF.encode())
     (files / "ROM.BIN").unlink(missing_ok=True)  # the disc of earlier builds held the ROM
-    run([sys.executable, HERE / "make_assets.py", args.rom, files / "ASSETS.BIN"])
+    order = HERE / "load_order.txt"  # the order a boot loads resources in (tools/psx/load_order.py)
+    run([sys.executable, HERE / "make_assets.py", args.rom, files / "ASSETS.BIN"] + ([order] if order.exists() else []))
     xml = out / "disc.xml"
     xml.write_text(ISO_XML.format(image=out / "turnbuckle-dive.bin", cue=out / "turnbuckle-dive.cue",
                                   dir=files.resolve()))

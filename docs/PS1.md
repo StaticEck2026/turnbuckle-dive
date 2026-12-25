@@ -209,6 +209,12 @@ of that once, when the disc is built, with `tools/res_digest.py` (the second rea
   before it, so that `psx_tex_load` reads both at once. The renderer then uploads those texels to VRAM as they are
   (`TEX_FLAG_PS1NIB` in `src/psx/gfx_dl.c`). 8-bit texels are the same in both orders.
 
+The data starts with **what a boot loads, in the order it loads it** (`tools/psx/load_order.txt`): the boot then
+reads on through the disc instead of seeking for each resource. In the emulator that took the time from the game's
+start to the first menu frame from 73 s to 23 s. The list names resource ids only. To write it again, configure with
+`-DTD_PSX_LOG_LOADS=ON`, run the disc through what should load fast, and give the emulator's log to
+`tools/psx/load_order.py`. Only the boot and the first menus are in it so far.
+
 At run time (`src/psx/platform.c`):
 
 - `port_res_read` answers every resource load from the archive, so `func_80003684` neither reads the ROM nor unpacks,
@@ -295,11 +301,11 @@ The N64 pad maps onto a DualShock as follows:
   - the menus' pictures (`func_8000670C`).
   A match loads more textures than SPU RAM holds; those then stay in the heap. To run on a retail PS1 the front end
   needs about 160 KiB more (its menus); a match will need much more.
-- **Speed.**
+- **Speed.** In the emulator the menus draw about 3 frames a second, where the game wants 30.
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.
 - **Sound.** `Mus*` are silent stubs. The N64 sequences and samples would need a player on the SPU.
 - **Saving.** The cartridge's SRAM is RAM only. A memory-card backend is still to do.
 - **Streaming and loading.** Animations stream from `ASSETS.BIN` through the read-ahead windows, and CD seeks are much
-  slower than cartridge reads. The boot takes a while in the emulator, most of it in seeks: the archive keeps
-  resources in their ROM order, not in the order the game loads them, which a log of a real boot could give.
+  slower than cartridge reads. The archive's load order (`tools/psx/load_order.txt`) covers the boot and the first
+  menus only: a match's resources and the animation streams are still in ROM order.
