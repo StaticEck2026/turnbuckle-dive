@@ -702,6 +702,7 @@ typedef struct {
     uint16_t w, h;   /* texels */
     uint8_t fmt, siz, flags, used;
     uint8_t mode;    /* PSX_4BIT, ... */
+    uint8_t live;    /* its palette can change: g_shared's index + 1 */
     uint8_t u0, v0;
     uint16_t tpage;  /* without the blend mode */
     uint16_t clut;
@@ -720,6 +721,20 @@ static uint16_t g_decode[8192 + 256] __attribute__((aligned(4))); /* one texture
 
 static uint32_t g_state_gen = 1; /* counts what may change the triangles' style (tri) */
 
+/* The palettes in VRAM. A picture drawn in 70 tiles has one palette, not 70, and the game changes a palette where it
+ * lies to fade a picture or flash it. So a palette in the game's RAM is known by its address, and once a frame, when
+ * a texture that uses it is drawn, it is converted again and sent again if it has changed. A palette in SPU RAM
+ * (texstore.c) cannot change and is known by what it holds (pal 0). */
+#define SHARED_CLUTS 96
+static struct {
+    uint32_t pal; /* its address in the game's RAM, or 0 */
+    uint32_t h1, h2;
+    uint32_t frame; /* the frame it was last compared in */
+    uint16_t n, flags;
+    uint16_t clut;
+} g_shared[SHARED_CLUTS];
+static int g_nshared;
+
 static void vram_reset(void) {
     int r;
 
@@ -732,6 +747,7 @@ static void vram_reset(void) {
     memset(g_tex, 0, sizeof(g_tex));
     g_clut_x = 512;
     g_clut_y = CLUT_Y0;
+    g_nshared = 0;
 }
 
 /* A place for an hw x h halfword image of texw texels across (tpp texels per halfword). Its texture page keeps the u
@@ -862,6 +878,33 @@ static uint16_t be16(const uint8_t *p) {
     return (uint16_t)(p[0] << 8 | p[1]);
 }
 
+#define PAL_FLAGS (TEX_FLAG_CUT | TEX_FLAG_STP | TEX_FLAG_IA16PAL)
+
+/* The n colours of the palette at addr (0: a ramp of greys) as the PS1's, and two sums of them. */
+static void clut_convert(uint32_t addr, int n, int flags, uint16_t *pal, uint32_t *ph1, uint32_t *ph2) {
+    uint32_t h1 = 0x811C9DC5u, h2 = 0;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        const uint8_t *pp = (const uint8_t *)addr + i * 2;
+
+        if (addr == 0) {
+            pal[i] = grey_ps1(i * (256 / n), 255, flags);
+        } else if (flags & TEX_FLAG_IA16PAL) {
+            pal[i] = grey_ps1(pp[0], pp[1], flags);
+        } else {
+            pal[i] = conv5551(be16(pp), flags);
+        }
+        h1 = (h1 ^ pal[i]) * 0x01000193u;
+        h2 = ((h2 << 5) | (h2 >> 27)) + pal[i] + (uint32_t)i;
+    }
+    *ph1 = h1;
+    *ph2 = h2;
+}
+
+static uint32_t g_fetch[6144 / 4];
+static uint32_t g_fetch_pal[512 / 4];
+
 /* Byte j of row r of a texture in RAM, with LOADBLOCK's odd-row interleave undone. */
 static uint8_t tex_byte(const TexEntry *e, int r, uint32_t j) {
     if ((e->flags & TEX_FLAG_SWAP) && (r & 1)) {
@@ -982,27 +1025,51 @@ static int tex_upload(TexEntry *e) {
         } else if (fmt == 3) {
             clut = n == 16 ? g_clut_ia4[cut] : g_clut_ia8[cut];
         } else {
-            uint16_t *pal = out + hw * h;
-            int i;
+            /* after the texels, at a whole word: vram_write's transfer starts at one */
+            uint16_t *pal = out + ((hw * h + 1) & ~1);
+            uint32_t h1, h2;
+            uint32_t key = (e->pal == 0 || e->pal == (uint32_t)g_fetch_pal) ? 0 : e->pal;
+            int pf = e->flags & PAL_FLAGS;
+            int i, found = -1;
 
-            if (!clut_alloc(n, &cx, &cy)) {
-                return -1;
-            }
-            for (i = 0; i < n; i++) {
-                const uint8_t *pp = (const uint8_t *)e->pal + i * 2;
-
-                if (e->pal == 0) {
-                    pal[i] = grey_ps1(i * (256 / n), 255, e->flags);
-                } else if (e->flags & TEX_FLAG_IA16PAL) {
-                    pal[i] = grey_ps1(pp[0], pp[1], e->flags);
-                } else {
-                    pal[i] = conv5551(be16(pp), e->flags);
+            clut_convert(e->pal, n, e->flags, pal, &h1, &h2);
+            for (i = 0; i < g_nshared; i++) {
+                if (g_shared[i].n == n && g_shared[i].pal == key &&
+                    (key != 0 ? g_shared[i].flags == pf : g_shared[i].h1 == h1 && g_shared[i].h2 == h2)) {
+                    found = i;
+                    break;
                 }
             }
-            if (!vram_write(pal, cx, cy, n, 1)) {
-                return 0;
+            if (found >= 0) {
+                clut = g_shared[found].clut;
+                if (g_shared[found].h1 != h1 || g_shared[found].h2 != h2) {
+                    if (!vram_write(pal, (clut & 0x3F) * 16, clut >> 6, n, 1)) {
+                        return 0;
+                    }
+                    g_shared[found].h1 = h1;
+                    g_shared[found].h2 = h2;
+                }
+                g_shared[found].frame = g_frame;
+            } else {
+                if (!clut_alloc(n, &cx, &cy)) {
+                    return -1;
+                }
+                if (!vram_write(pal, cx, cy, n, 1)) {
+                    return 0;
+                }
+                clut = (uint16_t)getClut(cx, cy);
+                if (g_nshared < SHARED_CLUTS) {
+                    found = g_nshared++;
+                    g_shared[found].pal = key;
+                    g_shared[found].h1 = h1;
+                    g_shared[found].h2 = h2;
+                    g_shared[found].frame = g_frame;
+                    g_shared[found].n = (uint16_t)n;
+                    g_shared[found].flags = (uint16_t)pf;
+                    g_shared[found].clut = clut;
+                }
             }
-            clut = (uint16_t)getClut(cx, cy);
+            e->live = (uint8_t)(key != 0 && found >= 0 ? found + 1 : 0);
         }
     }
     if (!vram_write(out, vx, vy, hw, h)) {
@@ -1017,8 +1084,6 @@ static int tex_upload(TexEntry *e) {
 }
 
 /* tex_upload for texels or a palette in SPU RAM (texstore.c): they are read into g_fetch and g_fetch_pal first. */
-static uint32_t g_fetch[6144 / 4];
-static uint32_t g_fetch_pal[512 / 4];
 
 static int tex_upload_any(TexEntry *k) {
     TexEntry t;
@@ -1059,6 +1124,7 @@ static int tex_upload_any(TexEntry *k) {
     k->u0 = t.u0;
     k->v0 = t.v0;
     k->clut = t.clut;
+    k->live = t.live;
     return res;
 }
 
@@ -1098,6 +1164,20 @@ static const TexEntry *tex_get(TexEntry *k) {
                     break;
                 }
                 e->frame = g_frame;
+                if (e->live && g_shared[e->live - 1].frame != g_frame) {
+                    /* its palette, once a frame: sent again where it is if the game has changed it */
+                    uint32_t h1, h2;
+                    int sh = e->live - 1;
+
+                    clut_convert(g_shared[sh].pal, g_shared[sh].n, g_shared[sh].flags, g_decode, &h1, &h2);
+                    if (h1 != g_shared[sh].h1 || h2 != g_shared[sh].h2) {
+                        vram_write(g_decode, (g_shared[sh].clut & 0x3F) * 16, g_shared[sh].clut >> 6, g_shared[sh].n,
+                                   1);
+                        g_shared[sh].h1 = h1;
+                        g_shared[sh].h2 = h2;
+                    }
+                    g_shared[sh].frame = g_frame;
+                }
             }
             return e;
         }
