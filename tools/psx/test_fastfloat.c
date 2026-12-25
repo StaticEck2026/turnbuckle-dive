@@ -160,6 +160,31 @@ int main(void) {
         }
     }
     {
+        /* the rotation matrix of three angles against the game's sums in doubles */
+        double worst = 0;
+        int t, k;
+
+        for (t = 0; t < 300000; t++) {
+            float ax = ((float)(rnd() % 2000001) - 1000000.0f) * (t % 3 == 0 ? 1e-9f : 1e-5f);
+            float ay = ((float)(rnd() % 2000001) - 1000000.0f) * 1e-5f, az = ((float)(rnd() % 2000001) - 1000000.0f) * 1e-5f;
+            double sx = sin(ax), cx = cos(ax), sy = sin(ay), cy = cos(ay), sz = sin(az), cz = cos(az), want[16];
+            uint32_t got[16];
+
+            want[0] = cz * cy; want[1] = sz * cx + cz * sy * sx; want[2] = sz * sx - cz * sy * cx; want[3] = 0;
+            want[4] = -sz * cy; want[5] = cz * cx - sz * sy * sx; want[6] = cz * sx + sz * sy * cx; want[7] = 0;
+            want[8] = sy; want[9] = -cy * sx; want[10] = cy * cx; want[11] = 0;
+            want[12] = want[13] = want[14] = 0; want[15] = 1;
+            psx_euler(got, u(ax), u(ay), u(az));
+            for (k = 0; k < 16; k++) {
+                double e = fabs((double)f(got[k]) - want[k]);
+
+                if (e > worst) worst = e;
+            }
+        }
+        printf("rotation matrix: worst error %.3g\n", worst);
+        if (worst > 1e-7) bad++;
+    }
+    {
         /* the models' light against the game's loop in floats: a rotation and a scale, a unit light */
         int worst = 0, t, k;
 

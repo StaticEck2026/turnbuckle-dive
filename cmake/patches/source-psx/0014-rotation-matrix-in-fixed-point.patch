@@ -1,0 +1,21 @@
+--- a/src/main/buildEulerRotationMatrixDegrees.c
++++ b/src/main/buildEulerRotationMatrixDegrees.c
+@@ -12,9 +12,18 @@
+ f32 cosf(f32);
+ f32 sinf(f32);
+ extern f32 D_800307B0;
++#ifdef TARGET_PSX
++void psx_euler(f32 matrix[4][4], f32 x, f32 y, f32 z);
++#endif
+ void buildEulerRotationMatrixDegrees(f32 matrix[4][4], f32 x, f32 y, f32 z) {
+     f32 sx, cx, sy, cy, sz, cz;
+     x *= D_800307B0; y *= D_800307B0; z *= D_800307B0;
++#ifdef TARGET_PSX
++    /* PS1: no FPU. The port's takes the six sines and the sixteen products in fixed point (src/psx/fastfloat.c): an
++     * entry is within 1e-7 of this one's. */
++    psx_euler(matrix, x, y, z);
++    return;
++#endif
+     sx = sinf(x); cx = cosf(x); sy = sinf(y); cy = cosf(y); sz = sinf(z); cz = cosf(z);
+     matrix[0][0] = cz * cy;
+     matrix[0][1] = sz * cx + cz * sy * sx;

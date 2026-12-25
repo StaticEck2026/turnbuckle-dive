@@ -431,3 +431,87 @@ uint32_t psx_atan_unit(uint32_t x) {
     }
     return sign | (((top + 127 - 30) << 23) + (s - IMPLICIT));
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * buildEulerRotationMatrixDegrees (patch 0014): the rotation matrix of three angles (in radians here), which the game
+ * builds for every joint of every model, every frame: three sines, three cosines and sixteen products. Here the
+ * sines are taken as 2.30 fixed point and stay so through the products; only the nine results become floats. An
+ * entry is within 1e-7 of the game's. */
+static int32_t sin_q30(uint32_t x, uint32_t add) {
+    uint32_t e = (x >> 23) & 0xFF, m = (x & FRACTION) | IMPLICIT, t;
+    int32_t y, z, p, s;
+    uint64_t q;
+
+    if (e >= 150 + 32 || e < 150 - 63) {
+        t = 0;
+    } else {
+        /* the angle as a fraction of a turn times 2^32, as turn_of's, but for the smallest angles too */
+        q = (uint64_t)m * 0x28BE60DBu + (((uint64_t)m * 0x9391054Au) >> 32);
+        t = e >= 150 ? (uint32_t)(q << (e - 150)) : (uint32_t)(q >> (150 - e));
+        if (x & SIGN) {
+            t = 0u - t;
+        }
+    }
+    t += add;
+    y = (int32_t)(t & 0x3FFFFFFFu);
+    if (t & 0x40000000u) {
+        y = 0x40000000 - y;
+    }
+    z = mulq(y, y);
+    p = Q30(5.692172921967926e-08);
+    p = Q30(3.598843235212085e-06) - mulq(p, z);
+    p = Q30(0.00016044118478735982) - mulq(p, z);
+    p = Q30(0.004681754135318688) - mulq(p, z);
+    p = Q30(0.07969262624616704) - mulq(p, z);
+    p = Q30(0.6459640975062462) - mulq(p, z);
+    p = Q30(1.5707963267948966) - mulq(p, z);
+    s = mulq(y, p);
+    if (s > 0x40000000) {
+        s = 0x40000000;
+    }
+    return (t & 0x80000000u) ? -s : s;
+}
+
+static uint32_t q30_float(int32_t v) {
+    uint32_t sign = v < 0 ? SIGN : 0, s = v < 0 ? (uint32_t)-v : (uint32_t)v, top;
+
+    if (s == 0) {
+        return 0;
+    }
+    for (top = 30; !(s & (1u << top)); top--) {
+    }
+    if (top > 23) {
+        s = (s + (1u << (top - 24))) >> (top - 23);
+        if (s >> 24) {
+            s >>= 1;
+            top++;
+        }
+    } else {
+        s <<= 23 - top;
+    }
+    return sign | (((top + 127 - 30) << 23) + (s - IMPLICIT));
+}
+
+void psx_euler(uint32_t *m, uint32_t x, uint32_t y, uint32_t z) {
+    int32_t sx = sin_q30(x, 0), cx = sin_q30(x, 0x40000000u);
+    int32_t sy = sin_q30(y, 0), cy = sin_q30(y, 0x40000000u);
+    int32_t sz = sin_q30(z, 0), cz = sin_q30(z, 0x40000000u);
+    int32_t czsy = mulq(cz, sy), szsy = mulq(sz, sy);
+
+    m[0] = q30_float(mulq(cz, cy));
+    m[1] = q30_float(mulq(sz, cx) + mulq(czsy, sx));
+    m[2] = q30_float(mulq(sz, sx) - mulq(czsy, cx));
+    m[3] = 0;
+    m[4] = q30_float(-mulq(sz, cy));
+    m[5] = q30_float(mulq(cz, cx) - mulq(szsy, sx));
+    m[6] = q30_float(mulq(cz, sx) + mulq(szsy, cx));
+    m[7] = 0;
+    m[8] = q30_float(sy);
+    m[9] = q30_float(-mulq(cy, sx));
+    m[10] = q30_float(mulq(cy, cx));
+    m[11] = 0;
+    m[12] = 0;
+    m[13] = 0;
+    m[14] = 0;
+    m[15] = 0x3F800000u;
+}
