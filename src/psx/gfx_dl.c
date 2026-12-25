@@ -1840,6 +1840,11 @@ static void cmd_movemem(uint32_t w0, uint32_t w1) {
             g_vp_scale[i] = vp[i];
             g_vp_trans[i] = vp[4 + i];
         }
+    } else if (index == 14) { /* G_MV_MATRIX */
+        /* gSPForceMatrix: the combined matrix as it is, until a G_MTX makes another. The game multiplies its own
+         * matrices (func_80001EA8) and sends every object's this way; it never sends a G_MTX. */
+        mtx_read(&g_mvp, (const uint32_t *)src);
+        g_mvp_dirty = 0;
     } else if (index == 10) { /* G_MV_LIGHT */
         unsigned slot = offset / 24;
         Light *l;
