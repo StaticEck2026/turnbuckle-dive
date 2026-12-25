@@ -29,6 +29,8 @@
 
 #include <hwregs_c.h>
 #include <psxgpu.h>
+#include <psxgte.h>
+#include <inline_c.h>
 
 #include "gfx_dl.h"
 #include "psx.h"
@@ -344,6 +346,9 @@ static int depth_of(int32_t w) {
 static int32_t g_mr[3][4];
 static int8_t g_ms[4];
 static int g_mr_dirty = 1;
+/* The same entries for the GTE, which adds three such products in eight cycles (MVMVA) where the CPU takes some forty:
+ * the rotation matrix's rows are the x, y and w columns, the light matrix's first row is the z column. */
+static MATRIX g_gte_xyw, g_gte_z;
 
 static void update_mr(void) {
     int i, j;
@@ -364,6 +369,16 @@ static void update_mr(void) {
         }
         g_ms[j] = (int8_t)(8 - sh); /* the sum goes down by this many places to 24.8, or up when it is negative */
     }
+    for (i = 0; i < 3; i++) {
+        g_gte_xyw.m[0][i] = (int16_t)g_mr[i][0];
+        g_gte_xyw.m[1][i] = (int16_t)g_mr[i][1];
+        g_gte_xyw.m[2][i] = (int16_t)g_mr[i][3];
+        g_gte_z.m[0][i] = (int16_t)g_mr[i][2];
+        g_gte_z.m[1][i] = 0;
+        g_gte_z.m[2][i] = 0;
+    }
+    gte_SetRotMatrix(&g_gte_xyw);
+    gte_SetLightMatrix(&g_gte_z);
     g_mr_dirty = 0;
 }
 
@@ -458,6 +473,7 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
     unsigned i;
     int lit = (g_geom & G_LIGHTING) != 0;
     int texgen = (g_geom & G_TEXTURE_GEN) != 0;
+    int aligned = ((uintptr_t)src & 3) == 0;
 
     if (n == 0 || end > 64 || v0 >= 64) {
         return;
@@ -473,13 +489,24 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
         int32_t x = src[0], y = src[1], z = src[2];
         const uint8_t *cn = (const uint8_t *)(src + 6);
 
-        int32_t c[4];
+        int32_t c[4], sum[4];
         int j;
 
+        if (aligned) {
+            /* the vertex's first six bytes are the GTE's vector as they lie */
+            gte_ldv0(src);
+            gte_mvmva(0, 0, 0, 3, 0); /* with its two nops: a load into the GTE is a cycle late */
+            gte_stlvnl(sum);
+            sum[3] = sum[2];
+            gte_mvmva_b(0, 1, 0, 3, 0);
+            gte_stlvnl0(&sum[2]);
+        } else {
+            for (j = 0; j < 4; j++) {
+                sum[j] = x * g_mr[0][j] + y * g_mr[1][j] + z * g_mr[2][j];
+            }
+        }
         for (j = 0; j < 4; j++) {
-            int32_t sum = x * g_mr[0][j] + y * g_mr[1][j] + z * g_mr[2][j];
-
-            c[j] = (g_ms[j] >= 0 ? sum >> g_ms[j] : (int32_t)((uint32_t)sum << -g_ms[j])) + (m->m[3][j] >> 8);
+            c[j] = (g_ms[j] >= 0 ? sum[j] >> g_ms[j] : (int32_t)((uint32_t)sum[j] << -g_ms[j])) + (m->m[3][j] >> 8);
         }
         v->x = c[0];
         v->y = c[1];
