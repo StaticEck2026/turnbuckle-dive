@@ -135,6 +135,8 @@ typedef struct {
     int16_t sx, sy;     /* the screen position in pixels (the N64's screen), when not clipped */
     int32_t depth;      /* depth bucket */
     uint8_t r, g, b, a; /* shade */
+    uint8_t sr, sg, sb; /* its colour by the combiner, when shade_key is the state's (tri) */
+    uint32_t shade_key;
     uint8_t out;        /* outside the screen: bit 0..3 x<-w, x>w, y<-w, y>w */
     uint8_t clip;       /* needs clipping: bits 0..3 the guard band, bit 4 the near plane */
 } Vtx32;
@@ -278,8 +280,30 @@ static uint32_t isqrt64(uint64_t v) {
     return (uint32_t)r;
 }
 
-static int clz32(uint32_t v) {
-    return v ? __builtin_clz(v) : 32;
+/* The PS1's CPU has no instruction for this, and the compiler's is a call. */
+static inline int clz32(uint32_t v) {
+    int n = 0;
+
+    if (v == 0) {
+        return 32;
+    }
+    if (!(v >> 16)) {
+        n += 16;
+        v <<= 16;
+    }
+    if (!(v >> 24)) {
+        n += 8;
+        v <<= 8;
+    }
+    if (!(v >> 28)) {
+        n += 4;
+        v <<= 4;
+    }
+    if (!(v >> 30)) {
+        n += 2;
+        v <<= 2;
+    }
+    return n + !(v >> 31);
 }
 
 /* a / w as 16.16, for w > 0. */
@@ -400,17 +424,27 @@ static void vtx_project(Vtx32 *v) {
         return;
     }
     {
-        /* x / w and y / w as 16.16, with one division: w is over 0 here and x and y are within twice w */
+        /* x / w and y / w as 16.16 with one division and in 32 bits: w is over 0 here and x and y are within twice
+         * w. w goes to 16 bits and x and y with it; the reciprocal keeps 13, which is a thirtieth of a pixel. */
         int sh = 31 - clz32((uint32_t)v->w);
-        int d = sh > 15 ? sh - 15 : 0;
-        uint32_t wn = (uint32_t)v->w >> d;
-        uint32_t rc = wn > 1 ? 0x80000000u / wn : 0x7FFFFFFFu;
+        int32_t xs, ys;
+        uint32_t wn, rc;
 
-        qx = (int32_t)(((int64_t)v->x * (int32_t)rc) >> (15 + d));
-        qy = (int32_t)(((int64_t)v->y * (int32_t)rc) >> (15 + d));
+        if (sh >= 15) {
+            wn = (uint32_t)v->w >> (sh - 15);
+            xs = v->x >> (sh - 15);
+            ys = v->y >> (sh - 15);
+        } else {
+            wn = (uint32_t)v->w << (15 - sh);
+            xs = (int32_t)((uint32_t)v->x << (15 - sh));
+            ys = (int32_t)((uint32_t)v->y << (15 - sh));
+        }
+        rc = (0x80000000u / wn) >> 3;
+        qx = (xs * (int32_t)rc) >> 12;
+        qy = (ys * (int32_t)rc) >> 12;
     }
-    sx = g_vp_trans[0] + (int32_t)(((int64_t)qx * g_vp_scale[0]) >> 16);
-    sy = g_vp_trans[1] - (int32_t)(((int64_t)qy * g_vp_scale[1]) >> 16);
+    sx = g_vp_trans[0] + (((qx >> 2) * g_vp_scale[0]) >> 14);
+    sy = g_vp_trans[1] - (((qy >> 2) * g_vp_scale[1]) >> 14);
     v->sx = (int16_t)((sx + 2) >> 2);
     v->sy = (int16_t)((sy + 2) >> 2);
 }
@@ -482,6 +516,7 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
             v->b = cn[2];
         }
         v->a = cn[3];
+        v->shade_key = 0;
         if (!(lit && texgen)) {
             v->s = ((int32_t)src[4] * g_tex_sscale) >> 16;
             v->t = ((int32_t)src[5] * g_tex_tscale) >> 16;
@@ -1730,19 +1765,46 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
         }
         st.depth = d < 0 ? 0 : d;
     }
-    if (g_comb.shade_alpha) {
-        for (i = 0; i < n; i++) {
-            sv[i].r = sv[i].g = sv[i].b = sv[i].a;
+    if (clip == 0 && st.gouraud) {
+        /* a vertex is in several triangles: its colour by the combiner is worked out once, until a command changes
+         * the state (g_state_gen) or loads another vertex in its place */
+        uint32_t key = (g_state_gen << 1) | (uint32_t)textured;
+
+        for (i = 0; i < 3; i++) {
+            Vtx32 *m = (Vtx32 *)v[i];
+
+            if (m->shade_key != key) {
+                SVtx t;
+
+                if (g_comb.shade_alpha) {
+                    shade_vtx(&t, m->a, m->a, m->a, textured);
+                } else {
+                    shade_vtx(&t, m->r, m->g, m->b, textured);
+                }
+                m->sr = t.r;
+                m->sg = t.g;
+                m->sb = t.b;
+                m->shade_key = key;
+            }
+            sv[i].r = m->sr;
+            sv[i].g = m->sg;
+            sv[i].b = m->sb;
         }
-    }
-    flat_r = sv[0].r;
-    flat_g = sv[0].g;
-    flat_b = sv[0].b;
-    for (i = 0; i < n; i++) {
-        if (st.gouraud) {
-            shade_vtx(&sv[i], sv[i].r, sv[i].g, sv[i].b, textured);
-        } else {
-            shade_vtx(&sv[i], flat_r, flat_g, flat_b, textured);
+    } else {
+        if (g_comb.shade_alpha) {
+            for (i = 0; i < n; i++) {
+                sv[i].r = sv[i].g = sv[i].b = sv[i].a;
+            }
+        }
+        flat_r = sv[0].r;
+        flat_g = sv[0].g;
+        flat_b = sv[0].b;
+        for (i = 0; i < n; i++) {
+            if (st.gouraud) {
+                shade_vtx(&sv[i], sv[i].r, sv[i].g, sv[i].b, textured);
+            } else {
+                shade_vtx(&sv[i], flat_r, flat_g, flat_b, textured);
+            }
         }
     }
     for (i = 1; i + 1 < n; i++) {
