@@ -263,12 +263,24 @@ void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b) {
  * operations in the same order as the game's, so the same bits. The game does this for every object every frame into
  * a record that it makes anew each frame, so the results of an object that has not moved are kept here: when dst is
  * as it was and the point and the depth's start are too, they are copied back. */
+static void scene_depth_float(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0);
 static struct {
     const uint32_t *dst;
     uint32_t in[4], out[4];
+    uint16_t fx; /* 1: its matrix is in g_view */
 } g_depth[SEEN];
 
+static int scene_depth_fixed(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0);
+
 void psx_scene_depth(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0) {
+    if (scene_depth_fixed(dst, src, cam, s0)) {
+        return;
+    }
+    scene_depth_float(dst, src, cam, s0);
+}
+
+/* The same in the game's float operations, to the bit: for a matrix that the fixed-point one below does not take. */
+static void scene_depth_float(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0) {
     uint32_t slot, x = s0[3], y = s0[4], z = s0[5], d = s0[10];
     int same = mtx_mul(dst, src, cam, &slot);
 
@@ -281,6 +293,7 @@ void psx_scene_depth(uint32_t *dst, const uint32_t *src, const uint32_t *cam, ui
         return;
     }
     g_depth[slot].dst = dst;
+    g_depth[slot].fx = 0;
     g_depth[slot].in[0] = x;
     g_depth[slot].in[1] = y;
     g_depth[slot].in[2] = z;
@@ -397,11 +410,233 @@ void psx_light_vertices(const uint32_t *world, LitVtx *v, uint32_t count, const 
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
+ * An object's view matrix in fixed point. The camera moves in a match, so every object's product with it is worked
+ * out every frame, and nothing reads the result but the two that want it as fixed point anyway: the depth for the
+ * sort (here) and guMtxF2L for the display list (psx_mtx_f2l below). So the product is taken in 16.16 integers,
+ * with the camera's rotation rows in 8.24, and kept in g_view; the object's float matrix gets only a mark in its
+ * first word (a NaN that says which slot), which anything the game writes there itself replaces. What is lost against
+ * the float product is under a thousandth of a pixel. Matrices with an entry of 16384 or more, an infinity or a NaN,
+ * and an object
+ * whose slot another has, take the float path. */
+#define VIEW_MARK 0x7FDA5000u /* | the slot */
+static int32_t g_view[SEEN][16];
+static uint32_t g_cam_bits[16];
+static int32_t g_cam_fx[16];
+static int8_t g_cam_sh[4]; /* each row's fraction bits; 0: the camera is not one for this path */
+
+static int fx_matrix(int32_t *o, const uint32_t *m, int frac, int rows) {
+    int i;
+
+    for (i = 0; i < rows * 4; i++) {
+        uint32_t e = (m[i] >> 23) & 0xFF;
+
+        if (e >= (uint32_t)(127 + 30 - frac)) {
+            return 0;
+        }
+        o[i] = fx_of(m[i], frac);
+    }
+    return 1;
+}
+
+/* a 16.16 number as a float */
+static uint32_t fx16_float(int32_t v) {
+    uint32_t sign = v < 0 ? SIGN : 0, s = v < 0 ? (uint32_t)-v : (uint32_t)v, top;
+
+    if (s == 0) {
+        return 0;
+    }
+    for (top = 31; !(s & (1u << top)); top--) {
+    }
+    if (top > 23) {
+        s = (s + (1u << (top - 24))) >> (top - 23);
+        if (s >> 24) {
+            s >>= 1;
+            top++;
+        }
+    } else {
+        s <<= 23 - top;
+    }
+    return sign | (((top + 127 - 16) << 23) + (s - IMPLICIT));
+}
+
+static int scene_depth_fixed(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0) {
+    uint32_t h1 = 0x9E3779B9u, h2 = 0x7F4A7C15u, x = s0[3], y = s0[4], z = s0[5], d = s0[10], mark;
+    uint32_t slot = (((uintptr_t)dst >> 2) ^ ((uintptr_t)dst >> 12)) & (SEEN - 1);
+    int32_t w[16], p[3], t[3];
+    int32_t *v;
+    int i, j, k;
+
+    /* the camera's fixed point, once for all the objects of a frame */
+    for (i = 0; i < 16 && cam[i] == g_cam_bits[i]; i++) {
+    }
+    if (i < 16 || g_cam_sh[3] == 0) {
+        for (i = 0; i < 16; i++) {
+            g_cam_bits[i] = cam[i];
+        }
+        g_cam_sh[0] = g_cam_sh[1] = g_cam_sh[2] = 24;
+        g_cam_sh[3] = 16;
+        if (!fx_matrix(g_cam_fx, cam, 24, 3)) {
+            g_cam_sh[0] = g_cam_sh[1] = g_cam_sh[2] = 16;
+            if (!fx_matrix(g_cam_fx, cam, 16, 3)) {
+                g_cam_sh[3] = 0;
+            }
+        }
+        if (g_cam_sh[3] != 0 && !fx_matrix(g_cam_fx + 12, cam + 12, 16, 1)) {
+            g_cam_sh[3] = 0;
+        }
+        for (i = 0; i < 16; i++) {
+            if (((cam[i] >> 23) & 0xFF) == 0xFF) {
+                g_cam_sh[3] = 0;
+            }
+        }
+    }
+    if (g_cam_sh[3] == 0) {
+        return 0;
+    }
+    for (i = 0; i < 8 && g_seen[slot].dst != dst && g_seen[slot].dst != NULL; i++) {
+        slot = (slot + 1) & (SEEN - 1);
+    }
+    if (g_seen[slot].dst != dst && g_seen[slot].dst != NULL) {
+        return 0; /* no slot free near its own: the float path takes another's, and writes floats */
+    }
+    mark = VIEW_MARK | slot;
+    digest(src, &h1, &h2);
+    digest(cam, &h1, &h2);
+    h2 ^= 0x5F1D0000u; /* not a float product's digest */
+    if (g_seen[slot].dst == dst && g_depth[slot].dst == dst && g_depth[slot].fx != 0 && dst[0] == mark &&
+        g_seen[slot].h1 == h1 && g_seen[slot].h2 == h2) {
+        g_mtx_skipped++;
+        if (g_depth[slot].in[0] == x && g_depth[slot].in[1] == y && g_depth[slot].in[2] == z &&
+            g_depth[slot].in[3] == d) {
+            s0[6] = g_depth[slot].out[0];
+            s0[7] = g_depth[slot].out[1];
+            s0[8] = g_depth[slot].out[2];
+            s0[10] = g_depth[slot].out[3];
+            return 1;
+        }
+        v = g_view[slot];
+    } else {
+        if (!fx_matrix(w, src, 16, 4)) {
+            return 0;
+        }
+        for (i = 0; i < 16; i++) {
+            if (((src[i] >> 23) & 0xFF) == 0xFF) {
+                return 0;
+            }
+        }
+        g_depth[slot].fx = 1;
+        g_mtx_done++;
+        v = g_view[slot];
+        for (i = 0; i < 4; i++) {
+            int32_t sum[4] = {0, 0, 0, 0};
+
+            for (k = 0; k < 4; k++) {
+                int32_t a = w[i * 4 + k];
+                const int32_t *c = g_cam_fx + k * 4;
+                int sh = g_cam_sh[k];
+
+                if (a == 0) {
+                    continue;
+                }
+                if (a == 0x10000) {
+                    for (j = 0; j < 4; j++) {
+                        sum[j] += c[j] >> (sh - 16);
+                    }
+                } else {
+                    for (j = 0; j < 4; j++) {
+                        sum[j] += (int32_t)(((int64_t)a * c[j]) >> sh);
+                    }
+                }
+            }
+            v[i * 4] = sum[0];
+            v[i * 4 + 1] = sum[1];
+            v[i * 4 + 2] = sum[2];
+            v[i * 4 + 3] = sum[3];
+        }
+        g_seen[slot].dst = dst;
+        g_seen[slot].h1 = h1;
+        g_seen[slot].h2 = h2;
+        dst[0] = mark;
+    }
+    /* the object's point through the matrix, and its depth for the sort: as the float path's, from the fixed sums */
+    g_depth[slot].dst = dst;
+    g_depth[slot].in[0] = x;
+    g_depth[slot].in[1] = y;
+    g_depth[slot].in[2] = z;
+    g_depth[slot].in[3] = d;
+    if (((x | y | z) << 1) == 0) {
+        t[0] = v[12];
+        t[1] = v[13];
+        t[2] = v[14];
+    } else {
+        uint32_t big = 0;
+
+        for (i = 0; i < 3; i++) {
+            uint32_t e = (s0[3 + i] >> 23) & 0xFF;
+
+            if (e > big) {
+                big = e;
+            }
+        }
+        if (big >= 127 + 14) {
+            /* a point too far out for 16.16: the float sums, from the matrix as floats */
+            uint32_t f[12];
+
+            for (i = 0; i < 4; i++) {
+                for (j = 0; j < 3; j++) {
+                    f[i * 3 + j] = fx16_float(v[i * 4 + j]);
+                }
+            }
+            for (j = 0; j < 3; j++) {
+                s0[6 + j] = ff_add(ff_add(ff_add(ff_mul(f[j], x), ff_mul(f[3 + j], y)), ff_mul(f[6 + j], z)), f[9 + j]);
+            }
+            goto depth;
+        }
+        p[0] = fx_of(x, 16);
+        p[1] = fx_of(y, 16);
+        p[2] = fx_of(z, 16);
+        for (j = 0; j < 3; j++) {
+            t[j] = (int32_t)(((int64_t)p[0] * v[j] + (int64_t)p[1] * v[4 + j] + (int64_t)p[2] * v[8 + j]) >> 16) +
+                   v[12 + j];
+        }
+    }
+    s0[6] = fx16_float(t[0]);
+    s0[7] = fx16_float(t[1]);
+    s0[8] = fx16_float(t[2]);
+depth:
+    d = ff_add(d, ff_mul(s0[8], 0x44800000u)); /* 1024.0f */
+    d = ff_add(d, sqrtf(ff_add(ff_mul(s0[6], s0[6]), ff_mul(s0[7], s0[7]))));
+    s0[10] = d;
+    g_depth[slot].out[0] = s0[6];
+    g_depth[slot].out[1] = s0[7];
+    g_depth[slot].out[2] = s0[8];
+    g_depth[slot].out[3] = d;
+    return 1;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
  * guMtxF2L (patch 0013): a matrix of floats as the N64's fixed point, sixteen high halves and then sixteen low ones.
  * The game's is sixteen float products with 65536 and sixteen conversions, for every object drawn; a float times
  * 65536 toward zero is its bits moved, so this gives the same words. */
 void psx_mtx_f2l(const uint32_t *in, uint32_t *out) {
     int i;
+
+    if ((in[0] & ~(uint32_t)(SEEN - 1)) == VIEW_MARK) {
+        /* an object's view matrix that scene_depth_fixed worked out: it is fixed point already */
+        uint32_t slot = in[0] & (SEEN - 1);
+
+        if (g_depth[slot].dst == in && g_depth[slot].fx != 0) {
+            const int32_t *m = g_view[slot];
+
+            for (i = 0; i < 8; i++) {
+                uint32_t v0 = (uint32_t)m[i * 2], v1 = (uint32_t)m[i * 2 + 1];
+
+                out[i] = (v0 & 0xFFFF0000u) | (v1 >> 16);
+                out[8 + i] = (v0 << 16) | (v1 & 0xFFFFu);
+            }
+            return;
+        }
+    }
 
     for (i = 0; i < 8; i++) {
         uint32_t v0 = (uint32_t)fx_of(in[i * 2], 16), v1 = (uint32_t)fx_of(in[i * 2 + 1], 16);

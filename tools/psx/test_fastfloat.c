@@ -32,6 +32,7 @@ static uint32_t rnd(void) {
 static int is_nan(uint32_t v) { return (v & 0x7FFFFFFF) > 0x7F800000; }
 
 void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b);
+uint32_t psx_frames(void) { return 0; }
 
 /* a matrix product against the game's loop, with the zeros, ones and small numbers that scene matrices have */
 static long check_mtx(void) {
@@ -183,6 +184,59 @@ int main(void) {
         }
         printf("rotation matrix: worst error %.3g\n", worst);
         if (worst > 1e-7) bad++;
+    }
+    {
+        /* an object's view matrix in fixed point against the true product, and its point through it */
+        double worst = 0, worstp = 0;
+        int t, k, i2, j2;
+        static uint32_t dsts[64][16];
+
+        for (t = 0; t < 200000; t++) {
+            float w[16], c[16], ax = (float)(rnd() % 6283) * 0.001f, ay = (float)(rnd() % 6283) * 0.001f;
+            float sc = t % 4 == 0 ? 1.0f : 0.05f + (float)(rnd() % 300) * 0.01f, pt[3];
+            uint32_t wu[16], cu[16], s0[11], out[16], *dst = dsts[t % 64];
+            double truth[16], px[3];
+
+            memset(w, 0, sizeof(w));
+            w[0] = cosf(ay) * sc; w[2] = -sinf(ay) * sc;
+            w[4] = sinf(ax) * sinf(ay) * sc; w[5] = cosf(ax) * sc; w[6] = sinf(ax) * cosf(ay) * sc;
+            w[8] = cosf(ax) * sinf(ay) * sc; w[9] = -sinf(ax) * sc; w[10] = cosf(ax) * cosf(ay) * sc;
+            w[12] = (float)(int)(rnd() % 1200) - 600; w[13] = (float)(rnd() % 300); w[14] = (float)(int)(rnd() % 1200) - 600;
+            w[15] = 1;
+            if (t % 5 == 0) { w[0] = 1; w[2] = 0; w[4] = 0; w[5] = 1; w[6] = 0; w[8] = 0; w[9] = 0; w[10] = 1; }
+            c[0] = -2.532f; c[1] = 0; c[2] = 0; c[3] = 0; c[4] = 0; c[5] = 3.124f; c[6] = -0.3982f; c[7] = -0.3788f;
+            c[8] = 0; c[9] = 1.279f; c[10] = 0.9729f; c[11] = 0.9255f;
+            c[12] = 438.7f + (float)(t / 2000); c[13] = -405.1f; c[14] = 541.3f; c[15] = 710.0f;
+            pt[0] = t % 3 == 0 ? 0 : (float)(int)(rnd() % 100) - 50; pt[1] = t % 3 == 0 ? 0 : (float)(int)(rnd() % 100) - 50;
+            pt[2] = t % 3 == 0 ? 0 : (float)(int)(rnd() % 100) - 50;
+            for (k = 0; k < 16; k++) { wu[k] = u(w[k]); cu[k] = u(c[k]); }
+            for (i2 = 0; i2 < 4; i2++) for (j2 = 0; j2 < 4; j2++) {
+                truth[i2 * 4 + j2] = 0;
+                for (k = 0; k < 4; k++) truth[i2 * 4 + j2] += (double)w[i2 * 4 + k] * (double)c[k * 4 + j2];
+            }
+            memset(s0, 0, sizeof(s0));
+            s0[3] = u(pt[0]); s0[4] = u(pt[1]); s0[5] = u(pt[2]);
+            psx_scene_depth(dst, wu, cu, s0);
+            psx_mtx_f2l(dst, out);
+            for (k = 0; k < 16; k++) {
+                int32_t got = (int32_t)((out[k / 2] << ((k & 1) ? 16 : 0) & 0xFFFF0000u) |
+                                        ((out[8 + k / 2] >> ((k & 1) ? 0 : 16)) & 0xFFFFu));
+                double e = fabs((double)got / 65536.0 - truth[k]);
+
+                if (e > worst) worst = e;
+            }
+            for (k = 0; k < 3; k++) {
+                px[k] = pt[0] * truth[k] + pt[1] * truth[4 + k] + pt[2] * truth[8 + k] + truth[12 + k];
+                if (fabs((double)f(s0[6 + k]) - px[k]) > worstp) worstp = fabs((double)f(s0[6 + k]) - px[k]);
+            }
+            {
+                double dd = px[2] * 1024.0 + sqrt(px[0] * px[0] + px[1] * px[1]);
+
+                if (fabs((double)f(s0[10]) - dd) > 4.0 + fabs(dd) * 1e-6) { /* z to a 500th, times 1024 */ printf("depth %g, not %g\n", (double)f(s0[10]), dd); bad++; break; }
+            }
+        }
+        printf("view matrix: worst error %.3g, its point %.3g\n", worst, worstp);
+        if (worst > 2e-4 || worstp > 2e-2) bad++; /* the point is for the sort alone */
     }
     {
         /* the models' light against the game's loop in floats: a rotation and a scale, a unit light */

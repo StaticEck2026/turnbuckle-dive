@@ -368,8 +368,11 @@ How this game uses the N64, as the lists show:
     matrix (`psx_euler`). Each is within a part in ten million of the game's result, or a step in 255 for the light;
     the test checks them.
   - the matrix product skips one times a number and zero plus a number, to the same bits;
+  - each object's product with the camera is taken in 16.16 integers and kept that way (`scene_depth_fixed`):
+    only the depth for the sort and `guMtxF2L` read it, and both want fixed point. The object's float matrix gets
+    a mark in place of the product.
   - the renderer's vertices go through the GTE, and the usual triangle goes straight into its packet.
-  The first scenes now take about 4 retraces a frame. A match took 38 when it first ran and takes 24.5 now: about
+  The first scenes now take about 4 retraces a frame. A match took 38 when it first ran and takes 23.3 now: about
   two and a half frames a second. By the profile, half of that is the renderer (some 3400 vertices, 3300 triangles
   asked for and 1500 drawn, 8000 commands a frame), a quarter the matrix products (some 420 a frame: every object's
   with the camera, which moves, and the wrestlers' joints), a fifth the game's other float sums; the game's own
