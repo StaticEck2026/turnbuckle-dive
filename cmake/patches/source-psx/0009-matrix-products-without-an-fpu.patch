@@ -29,21 +29,25 @@
  void guMtxXFMF(void *, s32, s32, s32, void *, void *, void *);
  #endif
 +#ifdef TARGET_PSX
-+/* PS1: no FPU, so the product is the port's (src/psx/fastfloat.c), which gives the same bits and skips the zeros. */
-+void psx_mtx_mul(void *dst, const void *a, const void *b);
++/* PS1: no FPU, so the work for each object is the port's (src/psx/fastfloat.c), which gives the same bits. */
++void psx_scene_depth(void *dst, const void *src, const void *cam, void *s0);
 +#endif
  void func_80001EA8(s32 arg0)
  {
      volatile u64 pad;
-@@ -53,7 +57,12 @@
+@@ -53,7 +57,16 @@
                  mm = D_80048288;
                  src = (f32 (*)[4]) (((u8 *) a0p) + 0x5C);
                  dst = (f32 (*)[4]) (((u8 *) a0p) + 0x9C);
 -                for (t4 = 0; t4 < 4; t4++)
 +#ifdef TARGET_PSX
-+                psx_mtx_mul(dst, src, mm);
-+                t4 = 4;
++                /* PS1: the product, the point and the depth below are psx_scene_depth's, which keeps the results of
++                 * an object that has not moved */
++                psx_scene_depth(dst, src, mm, s0);
 +                (void)j; (void)k; (void)sum;
++            }
++            if (0)
++            {
 +#endif
 +                for (; t4 < 4; t4++)
                  {

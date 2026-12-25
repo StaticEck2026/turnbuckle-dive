@@ -131,7 +131,9 @@ add_executable(tdive.elf
     ${TD_ROOT}/src/psx/gfx.c
     ${TD_ROOT}/src/psx/gfx_dl.c
     ${TD_ROOT}/src/psx/texstore.c
-    ${TD_ROOT}/src/psx/fastfloat.c)
+    ${TD_ROOT}/src/psx/fastfloat.c
+    ${TD_ROOT}/src/psx/memfast.c)
+set_source_files_properties(${TD_ROOT}/src/psx/memfast.c PROPERTIES COMPILE_OPTIONS -fno-tree-loop-distribute-patterns)
 add_dependencies(tdive.elf td_psx_game_vars)
 target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)
 # TD_PSX_LOG_LOADS: the program names every resource it loads on the TTY, for tools/psx/load_order.py, which writes the
@@ -140,7 +142,7 @@ option(TD_PSX_LOG_LOADS "Log every resource load on the TTY (for tools/psx/load_
 if(TD_PSX_LOG_LOADS)
     target_compile_definitions(tdive.elf PRIVATE PSX_LOG_LOADS)
 endif()
-target_link_options(tdive.elf PRIVATE -nostdlib -static -G0 -Wl,-n -Wl,--gc-sections -Wl,--no-warn-mismatch
+target_link_options(tdive.elf PRIVATE -nostdlib -static -G0 -Wl,--wrap=memcpy -Wl,-n -Wl,--gc-sections -Wl,--no-warn-mismatch
     -Wl,-Map=${CMAKE_BINARY_DIR}/tdive.map -L${CMAKE_BINARY_DIR} -T ${TD_ROOT}/src/psx/psx.ld)
 set_property(TARGET tdive.elf APPEND PROPERTY LINK_DEPENDS ${TD_ROOT}/src/psx/psx.ld ${CMAKE_BINARY_DIR}/game_vars.ld)
 target_sources(tdive.elf PRIVATE $<TARGET_OBJECTS:td_psx_game>)

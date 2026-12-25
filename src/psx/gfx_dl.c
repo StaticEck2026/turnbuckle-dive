@@ -708,8 +708,12 @@ static TexEntry g_tex[TEX_SLOTS];
 
 static uint16_t g_decode[8192 + 256] __attribute__((aligned(4))); /* one texture as PS1 halfwords, then its palette */
 
+static uint32_t g_state_gen = 1; /* counts what may change the triangles' style (tri) */
+
 static void vram_reset(void) {
     int r;
+
+    g_state_gen++; /* the style points into g_tex */
 
     memset(g_grid, 0, sizeof(g_grid));
     for (r = 0; r < 16; r++) {
@@ -1463,11 +1467,15 @@ static int signed_area(const SVtx *a, const SVtx *b, const SVtx *c) {
     return (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
 }
 
+static uint32_t g_style_gen;
+static Style g_style;
+static int g_style_ok, g_style_alpha;
+
 static void tri(unsigned i0, unsigned i1, unsigned i2) {
     const Vtx32 *v[3];
     SVtx sv[10];
     Style st;
-    int n = 3, i, cull, textured;
+    int n = 3, i, cull, textured, alpha;
     int flat_r, flat_g, flat_b;
     uint8_t clip;
 
@@ -1480,13 +1488,31 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
     if (v[0]->out & v[1]->out & v[2]->out) {
         return;
     }
-    comb_update();
-    if (!style_for_tris(&st, comb_alpha(v[0]->a))) {
-        return;
-    }
-    textured = st.tex != NULL;
     cull = (int)(g_geom & (G_CULL_FRONT | G_CULL_BACK));
     clip = v[0]->clip | v[1]->clip | v[2]->clip;
+    if (clip == 0 && cull) {
+        /* a face turned away goes before anything is worked out for it (the same test as below) */
+        int area = (v[1]->sx - v[0]->sx) * (v[2]->sy - v[0]->sy) - (v[1]->sy - v[0]->sy) * (v[2]->sx - v[0]->sx);
+
+        if (area == 0 || ((cull & G_CULL_BACK) && area > 0) || ((cull & G_CULL_FRONT) && area < 0)) {
+            return;
+        }
+        cull = 0;
+    }
+    comb_update();
+    /* The style is the same for every triangle until a command changes the RDP's state (gfx_dl_run counts those in
+     * g_state_gen) or the texture cache starts again: working it out finds the texture in the cache each time. */
+    alpha = comb_alpha(v[0]->a);
+    if (g_style_gen != g_state_gen || g_style_alpha != alpha) {
+        g_style_ok = style_for_tris(&g_style, alpha);
+        g_style_gen = g_state_gen;
+        g_style_alpha = alpha;
+    }
+    if (!g_style_ok) {
+        return;
+    }
+    st = g_style;
+    textured = st.tex != NULL;
     if (clip == 0) {
         for (i = 0; i < 3; i++) {
             sv[i].x = v[i]->sx;
@@ -1984,6 +2010,9 @@ static void run_list(const uint32_t *cmd, uint32_t count) {
         g_stats.commands++;
         if (++steps > 400000) {
             return; /* a list that never ends */
+        }
+        if (op != 0x01 && (op < 0x03 || op > 0x07)) {
+            g_state_gen++; /* not a vertex load or a triangle: the triangles' style may change (tri) */
         }
         switch (op) {
         case 0x00: /* G_SPNOOP */

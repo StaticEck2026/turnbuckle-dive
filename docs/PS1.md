@@ -315,9 +315,15 @@ The N64 pad maps onto a DualShock as follows:
   - a texture kept in the heap is checked against the game's memory a quarter of its rows a frame (`tex_hash`);
   - patch 0010 gives the game `psx_sinf` and `psx_cosf`, in integers and within 4e-8 of the true value, for
     libultra's polynomials in double precision.
-  The first scene now takes about 5 retraces a frame, and a later one with a moving model 14 (it took 18). What is
-  left, by the profile: the matrix products of objects that do move, the renderer's own work for each triangle
-  (`tri`, `gfx_dl_run`), the point `func_80001EA8` transforms for each object, `guMtxF2L` and `func_8000F710`.
+  - `psx_scene_depth` does `func_80001EA8`'s work for each object (the product, the object's point, its depth for
+    the sort) and keeps the results of an object that has not moved;
+  - the renderer works out a run of triangles' style (texture, blending) once, not for each triangle, and drops a
+    face turned away before anything else;
+  - `src/psx/memfast.c` is the program's `memcpy`, in words: PSn00bSDK's copies a byte at a time, and the compiler
+    calls it for every structure copy.
+  The first scenes now take about 4 retraces a frame, and a later one with a moving model 12 (it took 18). What is
+  left there, by the profile: a quarter in the matrix products of the 163 objects that do move, a quarter in the
+  renderer (vertices and triangles), then `tex_hash`, `guPositionF` and `buildTiledTextureDisplayList`.
 - **A frozen screen as a picture.** The front end draws a frame it drew before as a backdrop, in strips whose texture
   is the N64 framebuffer. The framebuffers have no RAM here, so those strips are left out (the status line's `fb`)
   and the backdrop is black. The renderer should keep a copy of the shown frame in VRAM and draw from that.

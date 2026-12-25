@@ -182,7 +182,8 @@ void psx_mtx_stats(uint32_t *done, uint32_t *skipped) {
     g_mtx_skipped = 0;
 }
 
-void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b) {
+/* the product; gives dst's slot in g_seen, and 1 when dst already held it */
+static int mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b, uint32_t *at) {
     uint32_t all = 0, h1 = 0x9E3779B9u, h2 = 0x7F4A7C15u, in1, in2;
     uint32_t slot = (((uintptr_t)dst >> 2) ^ ((uintptr_t)dst >> 12)) & (SEEN - 1);
     int i, j, k;
@@ -198,7 +199,8 @@ void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b) {
         digest(dst, &h1, &h2);
         if (g_seen[slot].h1 == h1 && g_seen[slot].h2 == h2) {
             g_mtx_skipped++;
-            return;
+            *at = slot;
+            return 1;
         }
     }
     g_mtx_done++;
@@ -227,4 +229,51 @@ void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b) {
     g_seen[slot].dst = dst;
     g_seen[slot].h1 = h1;
     g_seen[slot].h2 = h2;
+    *at = slot;
+    return 0;
+}
+
+void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b) {
+    uint32_t slot;
+
+    mtx_mul(dst, a, b, &slot);
+}
+
+/* func_80001EA8's work for one scene object (patch 0009): dst = src times cam; the object's point s0[3..5] through dst
+ * into s0[6..8] (guMtxXFMF); and its depth for the sort, s0[10] += s0[8] * 1024 + sqrt(s0[6]^2 + s0[7]^2). The same
+ * operations in the same order as the game's, so the same bits. The game does this for every object every frame into
+ * a record that it makes anew each frame, so the results of an object that has not moved are kept here: when dst is
+ * as it was and the point and the depth's start are too, they are copied back. */
+static struct {
+    const uint32_t *dst;
+    uint32_t in[4], out[4];
+} g_depth[SEEN];
+
+void psx_scene_depth(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0) {
+    uint32_t slot, x = s0[3], y = s0[4], z = s0[5], d = s0[10];
+    int same = mtx_mul(dst, src, cam, &slot);
+
+    if (same && g_depth[slot].dst == dst && g_depth[slot].in[0] == x && g_depth[slot].in[1] == y &&
+        g_depth[slot].in[2] == z && g_depth[slot].in[3] == d) {
+        s0[6] = g_depth[slot].out[0];
+        s0[7] = g_depth[slot].out[1];
+        s0[8] = g_depth[slot].out[2];
+        s0[10] = g_depth[slot].out[3];
+        return;
+    }
+    g_depth[slot].dst = dst;
+    g_depth[slot].in[0] = x;
+    g_depth[slot].in[1] = y;
+    g_depth[slot].in[2] = z;
+    g_depth[slot].in[3] = d;
+    s0[6] = ff_add(ff_add(ff_add(ff_mul(dst[0], x), ff_mul(dst[4], y)), ff_mul(dst[8], z)), dst[12]);
+    s0[7] = ff_add(ff_add(ff_add(ff_mul(dst[1], x), ff_mul(dst[5], y)), ff_mul(dst[9], z)), dst[13]);
+    s0[8] = ff_add(ff_add(ff_add(ff_mul(dst[2], x), ff_mul(dst[6], y)), ff_mul(dst[10], z)), dst[14]);
+    d = ff_add(d, ff_mul(s0[8], 0x44800000u)); /* 1024.0f */
+    d = ff_add(d, sqrtf(ff_add(ff_mul(s0[6], s0[6]), ff_mul(s0[7], s0[7]))));
+    s0[10] = d;
+    g_depth[slot].out[0] = s0[6];
+    g_depth[slot].out[1] = s0[7];
+    g_depth[slot].out[2] = s0[8];
+    g_depth[slot].out[3] = d;
 }
