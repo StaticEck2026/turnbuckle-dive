@@ -220,7 +220,15 @@ static int mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b, uint32_t
                 uint32_t x = a[i * 4 + k], y = b[k * 4 + j];
 
                 if (all || ((x << 1) != 0 && (y << 1) != 0)) {
-                    sum = ff_add(sum, ff_mul(x, y));
+                    /* one times a number is the number, and zero plus a number is the number (plus zero for a zero
+                     * of either sign): a scene matrix's products are mostly these */
+                    uint32_t t = x == 0x3F800000u ? y : y == 0x3F800000u ? x : ff_mul(x, y);
+
+                    if (sum == 0) {
+                        sum = (t << 1) == 0 ? 0 : t;
+                    } else {
+                        sum = ff_add(sum, t);
+                    }
                 }
             }
             dst[i * 4 + j] = sum;
