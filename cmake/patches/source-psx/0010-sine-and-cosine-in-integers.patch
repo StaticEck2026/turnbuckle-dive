@@ -1,0 +1,46 @@
+--- a/src/main/sinf.c
++++ b/src/main/sinf.c
+@@ -12,7 +12,14 @@
+  *   < 255 : |x| finite; for tiny |x| (==230..254) return x, else polynomial.
+  *   < 310 : large |x| -> Cody-Waite argument reduction by n*(pi/2).
+  *   else  : NaN -> D_8003B960, otherwise the pole value D_8003B630. */
++#ifdef TARGET_PSX
++/* PS1: no FPU, and this is a polynomial in double precision: the port's is in integers (src/psx/fastfloat.c). */
++f32 psx_sinf(f32 x);
++#endif
+ f32 sinf(f32 x) {
++#ifdef TARGET_PSX
++    return psx_sinf(x);
++#else
+     double dx, xsq, poly, dn, result;
+     int n, ix, xpt;
+     ix=*(int *)&x;
+@@ -42,4 +49,5 @@
+     }
+     if(x!=x) return D_8003B960;
+     return D_8003B630;
++#endif
+ }
+--- a/src/main/cosf.c
++++ b/src/main/cosf.c
+@@ -22,7 +22,14 @@
+ extern f32 D_8003B570;
+ extern f32 D_8003B960;
+ 
++#ifdef TARGET_PSX
++/* PS1: no FPU, and this is a polynomial in double precision: the port's is in integers (src/psx/fastfloat.c). */
++f32 psx_cosf(f32 x);
++#endif
+ f32 cosf(f32 x) {
++#ifdef TARGET_PSX
++    return psx_cosf(x);
++#else
+     double dx;
+     double xsq;
+     double poly;
+@@ -66,4 +73,5 @@
+     if (x != x)
+         return D_8003B960;
+     return D_8003B570;
++#endif
+ }

@@ -1,4 +1,5 @@
-/* test_fastfloat.c: checks src/psx/fastfloat.c's __mulsf3, __addsf3, sqrtf and psx_mtx_mul against the host's FPU, bit for bit.
+/* test_fastfloat.c: checks src/psx/fastfloat.c's __mulsf3, __addsf3, sqrtf and psx_mtx_mul against the host's FPU, bit for bit,
+ * and its sine and cosine to within 2e-7.
  *
  *     cc -O2 -fno-builtin -o test_fastfloat tools/psx/test_fastfloat.c -lm && ./test_fastfloat
  *
@@ -107,6 +108,26 @@ int main(void) {
     }
     for (i = 0; i < 2000000 && bad < 20; i++) {
         bad += check_mtx();
+    }
+    {
+        /* sine and cosine: within 2e-7 of the host's, over the angles a game uses and a few it does not */
+        double worst = 0;
+        float x;
+
+        for (i = 0; i < 4000000; i++) {
+            uint32_t r = rnd();
+            double es, ec;
+
+            x = (i & 1) ? (float)((int32_t)r) / 16777216.0f : (float)((int32_t)r) / 2147483648.0f * 6.5f;
+            if (i % 1000 == 0) x = f((r & 0x807FFFFF) | ((100 + rnd() % 30) << 23));
+            es = fabs((double)f(psx_sinf(u(x))) - sin((double)x));
+            ec = fabs((double)f(psx_cosf(u(x))) - cos((double)x));
+            if (es > worst) worst = es;
+            if (ec > worst) worst = ec;
+        }
+        printf("sine and cosine: worst error %.3g\n", worst);
+        if (worst > 2e-7) bad++;
+        if (psx_sinf(0) != 0 || psx_sinf(0x80000000) != 0x80000000 || psx_cosf(0) != 0x3F800000) { printf("sin 0 or cos 0\n"); bad++; }
     }
     printf("%ld pairs and 2000000 matrix products, %ld wrong\n", n, bad);
     return bad != 0;

@@ -312,8 +312,12 @@ The N64 pad maps onto a DualShock as follows:
     and does the rest without a call for each.
   - textures go to VRAM at once (`vram_write`), not through the frame's list: a picture drawn in many strips filled
     the list's memory, and the strips that did not fit were converted again every frame.
-  What is left there: `tex_hash` (textures kept in the heap are hashed every frame), the point `func_80001EA8`
-  transforms for each object, and `func_8000F710`. A later scene with a moving model takes 18 retraces a frame.
+  - a texture kept in the heap is checked against the game's memory a quarter of its rows a frame (`tex_hash`);
+  - patch 0010 gives the game `psx_sinf` and `psx_cosf`, in integers and within 4e-8 of the true value, for
+    libultra's polynomials in double precision.
+  The first scene now takes about 5 retraces a frame, and a later one with a moving model 14 (it took 18). What is
+  left, by the profile: the matrix products of objects that do move, the renderer's own work for each triangle
+  (`tri`, `gfx_dl_run`), the point `func_80001EA8` transforms for each object, `guMtxF2L` and `func_8000F710`.
 - **A frozen screen as a picture.** The front end draws a frame it drew before as a backdrop, in strips whose texture
   is the N64 framebuffer. The framebuffers have no RAM here, so those strips are left out (the status line's `fb`)
   and the backdrop is black. The renderer should keep a copy of the shown frame in VRAM and draw from that.

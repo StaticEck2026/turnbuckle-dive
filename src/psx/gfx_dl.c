@@ -19,8 +19,8 @@
  *   semi-transparency.
  * - Textures. TMEM is not copied: each load is remembered (where it came from in RAM and where it went in TMEM), and a
  *   tile is read straight from RAM. Each texture is converted once into the PS1's formats (4- and 8-bit with a palette,
- *   or 15-bit) and kept in VRAM, found again by its address, layout and a hash of its bytes. The writes to VRAM go into
- *   the frame's GPU list (GP0 0xA0 packets), so they are ordered with the primitives that use them.
+ *   or 15-bit) and kept in VRAM, found again by its address and layout, and checked by a hash of its bytes. A texture is written to VRAM
+ *   at once, into a place that no primitive still waiting reads (vram_write).
  *
  * VRAM: the two framebuffers at x 0..511; textures at x 512..1023, y 0..479, apart from the debug font at (960, 0);
  * palettes in rows 480..511. */
@@ -686,7 +686,8 @@ static uint16_t g_clut_i4[2], g_clut_ia4[2], g_clut_i8[2], g_clut_ia8[2];
 enum { PSX_4BIT = 0, PSX_8BIT = 1, PSX_16BIT = 2 };
 
 typedef struct {
-    uint32_t src, pal, hash, frame;
+    uint32_t src, pal, frame;
+    uint32_t hash[4]; /* of the rows 0, 4, 8...; 1, 5, 9...; and so on (tex_hash) */
     uint32_t stride; /* bytes from one row to the next in RAM */
     uint16_t w, h;   /* texels */
     uint8_t fmt, siz, flags, used;
@@ -855,7 +856,10 @@ static uint8_t tex_byte(const TexEntry *e, int r, uint32_t j) {
     return ((const uint8_t *)e->src)[(uint32_t)r * e->stride + j];
 }
 
-static uint32_t tex_hash(const TexEntry *e) {
+/* A hash of every fourth row of e's texels, from row phase, and of its palette. A texture in the cache is checked
+ * against the game's memory once a frame, a different quarter of its rows each frame: hashing all of every texture
+ * every frame took an eighth of the CPU's time, and a texture the game rewrites is then seen within four frames. */
+static uint32_t tex_hash(const TexEntry *e, int phase) {
     uint32_t h = 0x811C9DC5u;
     int rowbytes = ((e->w << e->siz) + 1) >> 1; /* 4 << siz bits per texel */
     int r, j;
@@ -868,7 +872,7 @@ static uint32_t tex_hash(const TexEntry *e) {
     if (e->pal && psx_tex_is_stored(e->pal)) {
         return h ^ psx_tex_generation(e->pal) * 40503u;
     }
-    for (r = 0; rowbytes > 0 && r < e->h; r++) {
+    for (r = phase; rowbytes > 0 && r < e->h; r += 4) {
         const uint8_t *row = (const uint8_t *)e->src + (uint32_t)r * e->stride;
 
         for (j = 0; j + 4 <= rowbytes; j += 4) {
@@ -1074,7 +1078,7 @@ static const TexEntry *tex_get(TexEntry *k) {
         }
         if (same_key(e, k)) {
             if (e->frame != g_frame) {
-                if (tex_hash(k) != e->hash) {
+                if (tex_hash(k, (int)(g_frame & 3)) != e->hash[g_frame & 3]) {
                     /* the same place now holds other texels: convert them again, into a new place */
                     slot = e;
                     break;
@@ -1087,7 +1091,9 @@ static const TexEntry *tex_get(TexEntry *k) {
             slot = e; /* not used for a while: its place in the table can go (its VRAM stays taken) */
         }
     }
-    k->hash = tex_hash(k);
+    for (probe = 0; probe < 4; probe++) {
+        k->hash[probe] = tex_hash(k, probe);
+    }
     k->frame = g_frame;
     res = tex_upload_any(k);
     if (res < 0) {
