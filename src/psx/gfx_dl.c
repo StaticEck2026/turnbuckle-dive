@@ -481,11 +481,14 @@ typedef struct {
 typedef struct {
     Poly rgb[3];
     Poly a;
-    int textured; /* the result depends on the texel */
+    int textured;    /* the result depends on the texel */
+    int shade_alpha; /* the colour's shade is the vertex's alpha, not its colour */
 } Comb;
 
 static Comb g_comb;
 static int g_comb_dirty = 1;
+
+static int g_comb_uses_alpha; /* set by input_rgb while comb_update works a formula out */
 
 static Poly poly_const(int v) {
     Poly p = {v, 0, 0, 0};
@@ -540,7 +543,12 @@ static Poly input_rgb(int sel, int ch, int kind, Poly combined, Poly combined_a)
         case 7: return combined_a;
         case 8: case 9: return poly_const(256);
         case 10: return poly_const(c8(g_prim[3]));
-        case 11: return poly_shade(); /* the shade's alpha: taken as the shade */
+        case 11:
+            /* The shade's alpha. The game lights its models itself: a vertex's colour bytes hold its normal and its
+             * alpha the light on it (func_80001930), and the models' combiner is texel times shade alpha. The shade
+             * term then stands for the alpha (tri puts it in place of the colour). */
+            g_comb_uses_alpha = 1;
+            return poly_shade();
         case 12: return poly_const(c8(g_env[3]));
         case 14: return poly_const(c8(g_prim_lod));
         default: return poly_const(0);
@@ -601,6 +609,7 @@ static void comb_update(void) {
     }
     g_comb.a = alpha;
     g_comb.textured = 0;
+    g_comb_uses_alpha = 0;
     for (ch = 0; ch < 3; ch++) {
         Poly c = poly_const(0);
         Poly ca = poly_const(0);
@@ -619,6 +628,7 @@ static void comb_update(void) {
             g_comb.textured = 1;
         }
     }
+    g_comb.shade_alpha = g_comb_uses_alpha;
     g_comb_dirty = 0;
 }
 
@@ -1578,6 +1588,11 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
             d -= 1;
         }
         st.depth = d < 0 ? 0 : d;
+    }
+    if (g_comb.shade_alpha) {
+        for (i = 0; i < n; i++) {
+            sv[i].r = sv[i].g = sv[i].b = sv[i].a;
+        }
     }
     flat_r = sv[0].r;
     flat_g = sv[0].g;
