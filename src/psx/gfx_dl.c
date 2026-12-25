@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <hwregs_c.h>
 #include <psxgpu.h>
 
 #include "gfx_dl.h"
@@ -114,13 +115,6 @@ static void emit(uint32_t *p, int bucket) {
     if (bucket > g_bhi) {
         g_bhi = bucket;
     }
-}
-
-/* Appends a packet to the list now, ahead of the pass still in the buckets (VRAM writes, which the pass's primitives
- * may need). */
-static void emit_early(uint32_t *p) {
-    link_after(g_tail, p);
-    g_tail = p;
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -711,7 +705,7 @@ typedef struct {
 #define TEX_SLOTS 512
 static TexEntry g_tex[TEX_SLOTS];
 
-static uint16_t g_decode[8192 + 256]; /* one texture as PS1 halfwords, then its palette */
+static uint16_t g_decode[8192 + 256] __attribute__((aligned(4))); /* one texture as PS1 halfwords, then its palette */
 
 static void vram_reset(void) {
     int r;
@@ -786,40 +780,39 @@ static int clut_alloc(int n, int *ox, int *oy) {
     return 1;
 }
 
-/* Writes a w x h halfword image at (x, y) through the frame's list, then clears the GPU's texture cache. */
+/* Writes a w x h halfword image at (x, y) in VRAM now, then clears the GPU's texture cache. The place is one that
+ * vram_alloc or clut_alloc just gave, which nothing drawn or waiting to be drawn reads. (It once went through the
+ * frame's list, whose memory a picture drawn in many strips then filled: the strips that did not fit were tried again
+ * every frame.) data is word-aligned (g_decode). A DMA transfer takes whole words, so an image of an odd number of
+ * halfwords has its last row sent apart with one halfword more, a zero, which lands in the cell's unused edge. */
+static uint32_t g_last_row[1024 / 2 + 1];
+
+static void vram_send(const uint16_t *data, int x, int y, int w, int h) {
+    RECT r;
+
+    r.x = (int16_t)x;
+    r.y = (int16_t)y;
+    r.w = (int16_t)w;
+    r.h = (int16_t)h;
+    LoadImage(&r, (const uint32_t *)data);
+    DrawSync(0); /* data is g_decode, which the next texture reuses */
+}
+
 static int vram_write(const uint16_t *data, int x, int y, int w, int h) {
-    int rows_per = 504 / w;
-    int r = 0;
-    uint32_t *p;
-
-    if (rows_per < 1) {
+    if (w < 1 || h < 1 || w > 1023) {
         return 0;
     }
-    while (r < h) {
-        int n = h - r < rows_per ? h - r : rows_per;
-        int hw = n * w;
-        int words = (hw + 1) / 2;
-
-        p = pkt_alloc(3 + words);
-        if (p == NULL) {
-            return 0;
+    if ((w * h) & 1) {
+        if (h > 1) {
+            vram_send(data, x, y, w, h - 1);
         }
-        p[1] = 0xA0000000u;
-        p[2] = ((uint32_t)(y + r) << 16) | (uint32_t)x;
-        p[3] = ((uint32_t)n << 16) | (uint32_t)w;
-        memcpy(&p[4], data + r * w, (size_t)hw * 2);
-        if (hw & 1) {
-            ((uint16_t *)&p[4])[hw] = 0;
-        }
-        emit_early(p);
-        r += n;
+        memcpy(g_last_row, data + (h - 1) * w, (size_t)w * 2);
+        ((uint16_t *)g_last_row)[w] = 0;
+        vram_send((const uint16_t *)g_last_row, x, y + h - 1, w + 1, 1);
+    } else {
+        vram_send(data, x, y, w, h);
     }
-    p = pkt_alloc(1);
-    if (p == NULL) {
-        return 0;
-    }
-    p[1] = 0x01000000u;
-    emit_early(p);
+    GPU_GP0 = 0x01000000u; /* the GPU keeps a few texels it read: forget them */
     return 1;
 }
 
@@ -1129,7 +1122,12 @@ static uint32_t tlut_addr(int siz, int p) {
     return 0;
 }
 
-/* The texture a tile reads, as a cache key, and its repeat (0: none). 0 if no load fills its part of TMEM. */
+static int is_framebuffer(uint32_t a);
+
+/* The texture a tile reads, as a cache key, and its repeat (0: none). 0 if no load fills its part of TMEM. -1 if it
+ * reads a framebuffer: the game then draws a frame it drew before as a picture, in strips (a frozen screen behind a
+ * menu). The N64's framebuffers are names without RAM here (docs/PS1.md, "Memory"), so there is nothing to read. Until
+ * the renderer keeps such a frame in VRAM, those strips are not drawn. */
 static int tile_key(int t, TexEntry *k, int *pw, int *ph) {
     const Tile *tl = &g_tile[t];
     const TmemLoad *ld = NULL;
@@ -1144,6 +1142,10 @@ static int tile_key(int t, TexEntry *k, int *pw, int *ph) {
     }
     if (ld == NULL) {
         return 0;
+    }
+    if (is_framebuffer(ld->src)) {
+        g_stats.fb_reads++;
+        return -1;
     }
     w = ((tl->lrs - tl->uls) >> 2) + 1;
     h = ((tl->lrt - tl->ult) >> 2) + 1;
@@ -1360,7 +1362,12 @@ static int style_for_tris(Style *st, int alpha) {
     if (g_comb.textured && g_tex_on) {
         TexEntry k;
 
-        if (tile_key(g_tex_tile, &k, &st->period_s, &st->period_t)) {
+        int have = tile_key(g_tex_tile, &k, &st->period_s, &st->period_t);
+
+        if (have < 0) {
+            return 0;
+        }
+        if (have) {
             st->tex = tex_get(&k);
         }
     }
@@ -1633,7 +1640,12 @@ static void draw_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int tile, 
     if (textured_cmd && (copy || g_comb.textured)) {
         TexEntry key;
 
-        if (tile_key(tile, &key, &st.period_s, &st.period_t)) {
+        int have = tile_key(tile, &key, &st.period_s, &st.period_t);
+
+        if (have < 0) {
+            return;
+        }
+        if (have) {
             st.tex = tex_get(&key);
         }
     }

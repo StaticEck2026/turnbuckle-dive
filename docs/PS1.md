@@ -310,8 +310,13 @@ The N64 pad maps onto a DualShock as follows:
   - patch 0009 sends the game's three matrix products to `psx_mtx_mul`, which skips a product whose two matrices and
     result are as they were the last time (the status line's `mtx` is computed+skipped), skips the terms with a zero,
     and does the rest without a call for each.
-  What is left there: the renderer's texture cache (`tex_hash`, `tex_upload`), the point `func_80001EA8` transforms
-  for each object, and `func_8000F710`.
+  - textures go to VRAM at once (`vram_write`), not through the frame's list: a picture drawn in many strips filled
+    the list's memory, and the strips that did not fit were converted again every frame.
+  What is left there: `tex_hash` (textures kept in the heap are hashed every frame), the point `func_80001EA8`
+  transforms for each object, and `func_8000F710`. A later scene with a moving model takes 18 retraces a frame.
+- **A frozen screen as a picture.** The front end draws a frame it drew before as a backdrop, in strips whose texture
+  is the N64 framebuffer. The framebuffers have no RAM here, so those strips are left out (the status line's `fb`)
+  and the backdrop is black. The renderer should keep a copy of the shown frame in VRAM and draw from that.
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.
 - **Sound.** `Mus*` are silent stubs. The N64 sequences and samples would need a player on the SPU.

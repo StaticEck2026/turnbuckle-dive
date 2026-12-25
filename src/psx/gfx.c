@@ -125,9 +125,9 @@ void psx_log_status(void) {
     gfx_dl_stats(&s);
     psx_mtx_stats(&mtx_done, &mtx_skipped); /* since the last line */
     printf("td: spu %dK in %d textures\n", (int)(spu >> 10), (int)objs);
-    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d unk %d pool %d objs %d mtx %d+%d\n",
+    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d fb %d unk %d pool %d objs %d mtx %d+%d\n",
            (int)psx_frames(), VSync(-1), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
            (int)s.commands, (int)s.triangles, (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),
-           (int)s.dropped, (int)s.unknown, (int)D_80047060, (int)D_80047062, (int)mtx_done,
+           (int)s.dropped, (int)s.fb_reads, (int)s.unknown, (int)D_80047060, (int)D_80047062, (int)mtx_done,
            (int)mtx_skipped);
 }
