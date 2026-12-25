@@ -53,7 +53,11 @@ pcsx-redux -8mb -no-ui -run -bios openbios.bin -iso build/psx/disc/turnbuckle-di
 ```
 
 `-8mb` emulates a development console's 8 MiB of RAM, which the game needs for now ([2 MiB and 8 MiB](#2-mib-and-8-mib)).
-In DuckStation the setting is Console, "Enable 8MB RAM (Dev Console)".
+In DuckStation the setting is Settings, Console, "Installed RAM: 8MB" (older versions: "Enable 8MB RAM (Dev
+Console)"). The disc carries the region's words in sector 4 (`make_disc.py --region`), by which DuckStation and a
+Sony BIOS tell a PS1 disc, but not Sony's logo after them, so with a Sony BIOS turn "Fast Boot" on on the same page:
+the BIOS's own start shows that logo from the disc. Tried here: PCSX-Redux and DuckStation, both with OpenBIOS; not
+a Sony BIOS.
 
 `tools/psx/emu/drive.lua` plays the disc by a script, without a window: pad presses, VRAM dumps (pictures, with
 `vram2png.py`) and a profile, all keyed on the game's own frame count, so that a run plays the same match whatever the

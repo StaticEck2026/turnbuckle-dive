@@ -39,6 +39,9 @@ static int has_8mb(void) {
     uint32_t keep;
     int big;
 
+    /* RAM_SIZE: the memory window to 8 MiB. Sony's BIOS leaves it so (0xB88) on every machine, where the 2 MiB of a
+     * retail one then repeat; another BIOS may not, and an emulator may give its 8 MiB only when the window says so. */
+    *(volatile uint32_t *)0x1F801060u = 0x00000B88u;
     g_probe = 0x12345678u;
     keep = *above;
     *above = 0x9ABCDEF0u;
@@ -67,7 +70,7 @@ int main(void) {
     if (!big) {
         /* no use loading for half a minute to stop at the first large allocation */
         port_fatal("this build needs 8 MB of RAM. This machine has 2.\n\n"
-                   "DuckStation: Settings, Console,\n  Enable 8MB RAM (Dev Console).\n"
+                   "DuckStation: Settings, Console,\n  Installed RAM: 8MB.\n"
                    "PCSX-Redux: Emulation, Settings, 8MB.\n"
                    "Then start the disc again.");
     }

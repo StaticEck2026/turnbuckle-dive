@@ -116,12 +116,85 @@ def elf_to_exe(elf: bytes) -> bytes:
     return bytes(head) + bytes(image)
 
 
+# The words a PS1's BIOS, and an emulator, look for in sector 4 to tell a PS1 disc and its region. Only the words: the
+# sectors after them hold Sony's logo on a licensed disc, and stay empty here.
+LICENCE_TEXT = {
+    "america": "          Licensed  by          Sony Computer Entertainment Amer  ica ",
+    "europe": "          Licensed  by          Sony Computer Entertainment Euro pe   ",
+    "japan": "          Licensed  by          Sony Computer Entertainment Inc.\n",
+}
+
+
+def _edc(data):
+    edc = 0
+    for b in data:
+        x = (edc ^ b) & 0xFF
+        for _ in range(8):
+            x = (x >> 1) ^ (0xD8018001 if x & 1 else 0)
+        edc = (edc >> 8) ^ x
+    return edc
+
+
+def _ecc(src, major_count, minor_count, major_mult, minor_inc):
+    f = [((i << 1) ^ (0x11D if i & 0x80 else 0)) & 0xFF for i in range(256)]
+    b = [0] * 256
+    for i in range(256):
+        b[i ^ f[i]] = i
+    size = major_count * minor_count
+    out = bytearray(major_count * 2)
+    for major in range(major_count):
+        index = (major >> 1) * major_mult + (major & 1)
+        ea = eb = 0
+        for _ in range(minor_count):
+            t = src[index]
+            index += minor_inc
+            if index >= size:
+                index -= size
+            ea ^= t
+            eb ^= t
+            ea = f[ea]
+        ea = b[f[ea] ^ eb]
+        out[major] = ea
+        out[major + major_count] = ea ^ eb
+    return bytes(out)
+
+
+def form1_sector(header, data):
+    """A raw 2352-byte Mode 2 Form 1 sector: its 16-byte sync and header as given, up to 2048 bytes of data."""
+    sector = bytearray(2352)
+    sector[0:16] = header
+    sector[16:24] = bytes([0, 0, 8, 0, 0, 0, 8, 0])
+    sector[24:24 + len(data)] = data
+    sector[2072:2076] = _edc(sector[16:2072]).to_bytes(4, "little")
+    body = bytearray(sector[12:])
+    body[0:4] = bytes(4)  # Mode 2's ECC leaves the address out
+    body[0x810:0x810 + 172] = _ecc(body, 86, 24, 2, 86)
+    body[0x8BC:0x8BC + 104] = _ecc(body, 52, 43, 86, 88)
+    sector[0x81C:0x930] = body[0x810:0x924]
+    return bytes(sector)
+
+
+def write_licence_text(image, region):
+    with open(image, "r+b") as f:
+        # the routine against a sector that mkpsxiso wrote
+        f.seek(30 * 2352)
+        known = f.read(2352)
+        if known[16:24] == bytes([0, 0, 8, 0, 0, 0, 8, 0]) and form1_sector(known[:16], known[24:2072]) != known:
+            raise SystemExit("make_disc.py: the sector checksums do not match mkpsxiso's")
+        f.seek(4 * 2352)
+        header = f.read(16)
+        f.seek(4 * 2352)
+        f.write(form1_sector(header, LICENCE_TEXT[region].encode()))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--rom", required=True, type=Path)
     ap.add_argument("--elf", required=True, type=Path)
     ap.add_argument("--map", required=True, type=Path, help="the decompilation's port/game_vars.tsv")
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--region", choices=sorted(LICENCE_TEXT), default="america",
+                    help="the region of the consoles the disc is for (the text in sector 4)")
     ap.add_argument("--sdk", type=Path, default=Path("/opt/psn00bsdk"), help="PSn00bSDK's install folder")
     ap.add_argument("--nm", default="mipsel-linux-gnu-nm")
     args = ap.parse_args()
@@ -148,6 +221,7 @@ def main() -> int:
     xml.write_text(ISO_XML.format(image=out / "turnbuckle-dive.bin", cue=out / "turnbuckle-dive.cue",
                                   dir=files.resolve()))
     run([args.sdk / "bin" / "mkpsxiso", "-y", "-q", xml])
+    write_licence_text(out / "turnbuckle-dive.bin", args.region)
     print(f"make_disc.py: wrote {out / 'turnbuckle-dive.bin'} and {out / 'turnbuckle-dive.cue'}")
     return 0
 
