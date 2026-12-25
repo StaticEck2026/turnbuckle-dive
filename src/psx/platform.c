@@ -230,23 +230,42 @@ static void cd_idle(void) {
     }
 }
 
+/* Waits for a CdRead to end; 1 when it read everything. CdReadSync(0) ends with that counted loop, which runs out
+ * before the pause is over on a machine whose CPU is faster than its drive (an emulator's overclock), and it then
+ * says the read failed although every sector came. So the read is polled, and the pause waited for by the clock. */
+static int cd_read_wait(void) {
+    int left;
+
+    while ((left = CdReadSync(1, NULL)) > 0) {
+    }
+    cd_idle();
+    return left == 0;
+}
+
 static void cd_read(uint32_t sector, uint32_t count, void *dst) {
     CdlLOC loc;
     int tries;
+    int why[3] = {0, 0, 0}; /* the tries that failed at the seek's position, at the read's start, in the read */
 
     g_cd_reads++;
     for (tries = 0; tries < 8; tries++) {
         cd_idle();
         CdIntToPos(g_rom_lba + (int)sector, &loc);
         if (!CdControl(CdlSetloc, &loc, NULL)) {
+            why[0]++;
             continue;
         }
-        if (CdRead((int)count, (uint32_t *)dst, CdlModeSpeed) && CdReadSync(0, NULL) == 0) {
-            cd_idle();
+        if (!CdRead((int)count, (uint32_t *)dst, CdlModeSpeed)) {
+            why[1]++;
+            continue;
+        }
+        if (cd_read_wait()) {
             return;
         }
+        why[2]++;
     }
-    port_fatal("the disc could not be read at sector %u of ASSETS.BIN", (unsigned)sector);
+    port_fatal("the disc could not be read at sector %u of ASSETS.BIN (%d %d %d)", (unsigned)sector, why[0], why[1],
+               why[2]);
 }
 
 static const uint8_t *cached_sector(uint32_t sector) {
@@ -475,7 +494,7 @@ void psx_read_file(const char *name, void *dst, uint32_t size) {
     CdControl(CdlSetloc, &file.pos, NULL);
     /* whole sectors through the first window for the tail, to write no byte past dst + size */
     if (size >= SECTOR) {
-        if (!CdRead((int)(size / SECTOR), (uint32_t *)dst, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
+        if (!CdRead((int)(size / SECTOR), (uint32_t *)dst, CdlModeSpeed) || !cd_read_wait()) {
             port_fatal("the disc could not be read: %s", name);
         }
     }
@@ -484,7 +503,7 @@ void psx_read_file(const char *name, void *dst, uint32_t size) {
 
         CdIntToPos(CdPosToInt(&file.pos) + (int)(size / SECTOR), &loc);
         CdControl(CdlSetloc, &loc, NULL);
-        if (!CdRead(1, g_win[0].data, CdlModeSpeed) || CdReadSync(0, NULL) != 0) {
+        if (!CdRead(1, g_win[0].data, CdlModeSpeed) || !cd_read_wait()) {
             port_fatal("the disc could not be read: %s", name);
         }
         g_win[0].first = -1;

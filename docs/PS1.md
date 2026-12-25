@@ -59,6 +59,11 @@ Sony BIOS tell a PS1 disc, but not Sony's logo after them, so with a Sony BIOS t
 the BIOS's own start shows that logo from the disc. Tried here: PCSX-Redux and DuckStation, both with OpenBIOS; not
 a Sony BIOS.
 
+An emulator's CPU overclock makes up for the speed that is still missing: in DuckStation, Settings, Console, "Enable
+Overclock" at 1000% plays a match at about 18 frames a second. The program holds a frame for two retraces at least,
+so it never runs faster than the game's 30, and it waits for the disc by the clock, not by counted loops (the SDK's
+run out when the CPU is faster than the drive).
+
 `tools/psx/emu/drive.lua` plays the disc by a script, without a window: pad presses, VRAM dumps (pictures, with
 `vram2png.py`) and a profile, all keyed on the game's own frame count, so that a run plays the same match whatever the
 speed of the build. These presses go from power-on into a single match at Monday Nitro, player 1 against the CPU:

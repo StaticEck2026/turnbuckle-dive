@@ -77,7 +77,16 @@ void psx_gfx_end_frame(void) {
     }
     /* the last frame's drawing has to end before this one starts (the GPU drew it while the CPU built this one) */
     DrawSync(0);
-    VSync(0);
+    {
+        /* The game is made for 30 frames a second: a frame is shown for two retraces at least, as the N64's video
+         * interface was set to. A machine fast enough for more (an emulator's overclock) would play at double speed. */
+        static int shown;
+
+        do {
+            VSync(0);
+        } while (VSync(-1) - shown < 2);
+        shown = VSync(-1);
+    }
     PutDispEnv(&g_disp[g_db]);
     PutDrawEnv(&g_draw[g_db]);
     DrawOTag(list);
