@@ -20,7 +20,12 @@
 static DISPENV g_disp[2];
 static DRAWENV g_draw[2];
 static int g_db;
+/* the developer's four lines over the picture: CMake option TD_PSX_INFO. The TTY has them either way. */
+#ifdef PSX_SHOW_INFO
 static int g_show_info = 1;
+#else
+static int g_show_info = 0;
+#endif
 
 void psx_gfx_init(void) {
     ResetGraph(0);

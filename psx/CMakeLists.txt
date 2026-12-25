@@ -136,6 +136,10 @@ add_executable(tdive.elf
 set_source_files_properties(${TD_ROOT}/src/psx/memfast.c PROPERTIES COMPILE_OPTIONS -fno-tree-loop-distribute-patterns)
 add_dependencies(tdive.elf td_psx_game_vars)
 target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)
+option(TD_PSX_INFO "Show the developer's frame, heap and renderer figures over the picture" OFF)
+if(TD_PSX_INFO)
+    target_compile_definitions(tdive.elf PRIVATE PSX_SHOW_INFO)
+endif()
 # TD_PSX_LOG_LOADS: the program names every resource it loads on the TTY, for tools/psx/load_order.py, which writes the
 # order that tools/psx/make_assets.py lays the disc's archive out in.
 option(TD_PSX_LOG_LOADS "Log every resource load on the TTY (for tools/psx/load_order.py)" OFF)

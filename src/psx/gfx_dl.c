@@ -1198,7 +1198,9 @@ static int tile_key(int t, TexEntry *k, int *pw, int *ph) {
         k->stride = ld->stride;
         k->src = ld->src + ((tl->tmem - ld->tmem) / line) * ld->stride;
     }
-    if (tl->fmt == 2 || (tl->fmt == 0 && tl->siz <= 1)) {
+    /* With the palette on (the other modes' TLUT type), the RDP looks every 4- or 8-bit texel up in it, whatever
+     * format the tile names: the game's pictures and its text are loaded as IA and drawn through a palette. */
+    if (tl->siz <= 1 && (tl->fmt == 2 || tl->fmt == 0 || ((g_oth_h >> 14) & 3) != 0)) {
         k->fmt = 2;
         k->pal = tlut_addr(tl->siz, tl->palette);
         if (((g_oth_h >> 14) & 3) == 3) {
