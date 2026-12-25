@@ -22,6 +22,8 @@ typedef struct {
 
 /* Once, after the GPU is reset: the fixed palettes in VRAM. */
 void gfx_dl_init(void);
+/* Before the first frame, optionally: memory for the frame's primitives in place of the renderer's own 48K. */
+void gfx_dl_arena(void *mem, uint32_t bytes);
 /* Starts a frame drawn into the framebuffer whose top-left corner in VRAM is (x, y). */
 void gfx_dl_begin(int x, int y);
 /* Runs one graphics task's list: count 8-byte commands (its G_ENDDL left out). */

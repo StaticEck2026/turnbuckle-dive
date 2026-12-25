@@ -20,6 +20,7 @@
 #include <psxgpu.h>
 
 #include "psx.h"
+#include "gfx_dl.h"
 
 extern uint8_t _end[];
 extern uint8_t td_main_lo[], td_main_hi[], td_overlays_lo[], td_overlays_hi[];
@@ -84,7 +85,9 @@ int main(void) {
         /* the top 1.5 MiB is the disc reader's page cache. The heap hands out a range's top first, and the game reads
          * a little past some of its blocks, which on the N64 reads the next one: here that is the cache. */
         heap[4].end = (uint8_t *)0x80680000;
-        psx_rom_cache(heap[4].end, 0x807FFF00u - 0x80680000u);
+        psx_rom_cache(heap[4].end, 0x807DFF00u - 0x80680000u);
+        /* and above it, 128K for a frame's primitives: a match's frame does not fit the renderer's own 48K */
+        gfx_dl_arena((void *)0x807DFF00u, 0x20000u);
         ranges = 5;
         printf("td: 8 MiB of RAM\n");
     }

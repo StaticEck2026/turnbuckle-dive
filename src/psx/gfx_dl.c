@@ -38,13 +38,18 @@
  * short for a second one, which would let the CPU build a frame while the GPU draws the last). A packet is a
  * header word (its length in words << 24 | the next packet's address) and its GP0 words. */
 
-#define ARENA_BYTES (48 * 1024) /* a menu frame uses less; a frame that fills it drops what is left (GfxDlStats.dropped) */
+/* A menu frame uses less than this; a match's frame uses some 60K, and a frame that fills the arena drops what is left
+ * (GfxDlStats.dropped): a wrestler's chest, in a match. With 8 MiB the arena is a larger one from the top of RAM
+ * (gfx_dl_arena). */
+#define ARENA_BYTES (48 * 1024)
 #define ARENA_WORDS (ARENA_BYTES / 4)
 #define SCREEN_X0 16 /* the N64's 480 columns sit in the middle of the PS1's 512 */
 #define N64_W 480
 #define N64_H 240
 
-static uint32_t g_arena[ARENA_WORDS];
+static uint32_t g_arena_own[ARENA_WORDS];
+static uint32_t *g_arena = g_arena_own;
+static uint32_t g_arena_words = ARENA_WORDS;
 static uint32_t *g_ap;
 static uint32_t *g_aend;
 static uint32_t *g_head;
@@ -2431,7 +2436,7 @@ void gfx_dl_begin(int x, int y) {
     g_fb_y = y;
     g_frame++;
     g_ap = g_arena;
-    g_aend = g_arena + ARENA_WORDS;
+    g_aend = g_arena + g_arena_words;
     memset(&g_stats, 0, sizeof(g_stats));
     g_head = pkt_alloc(0);
     g_tail = g_head;
@@ -2443,6 +2448,11 @@ void gfx_dl_begin(int x, int y) {
 void gfx_dl_run(const void *list, uint32_t count) {
     run_list((const uint32_t *)list, count);
     pass_flush();
+}
+
+void gfx_dl_arena(void *mem, uint32_t bytes) {
+    g_arena = (uint32_t *)mem;
+    g_arena_words = bytes / 4;
 }
 
 uint32_t *gfx_dl_end(void) {
