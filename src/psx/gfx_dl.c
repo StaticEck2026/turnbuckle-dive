@@ -1471,7 +1471,7 @@ static uint32_t twin_word(int pw, int ph, int u0, int v0) {
 
 /* Shifts n texture coordinates (16.16) by whole periods so the smallest lies in the texture; 1 when they still run
  * past it (then the texture window repeats it). */
-static int wrap_coords(int32_t *c, int n, int period, int size) {
+static inline __attribute__((always_inline)) int wrap_coords(int32_t *c, int n, int period, int size) {
     int32_t lo = c[0], hi = c[0], k;
     int i;
 

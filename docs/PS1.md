@@ -53,8 +53,18 @@ pcsx-redux -8mb -no-ui -run -bios openbios.bin -iso build/psx/disc/turnbuckle-di
 ```
 
 `-8mb` emulates a development console's 8 MiB of RAM, which the game needs for now ([2 MiB and 8 MiB](#2-mib-and-8-mib)).
-In DuckStation the setting is Console, "Enable 8MB RAM (Dev Console)". Without a window, PCSX-Redux draws nothing, so
-look at the picture in a run with its window.
+In DuckStation the setting is Console, "Enable 8MB RAM (Dev Console)".
+
+`tools/psx/emu/drive.lua` plays the disc by a script, without a window: pad presses, VRAM dumps (pictures, with
+`vram2png.py`) and a profile, all keyed on the game's own frame count, so that a run plays the same match whatever the
+speed of the build. These presses go from power-on into a single match at Monday Nitro, player 1 against the CPU:
+
+```
+FPRESSES="700:3 890:3 1000:14 1075:6 1130:14 1195:14 1310:14 1430:14 1495:14 1555:14 1670:14 1790:14 1915:14 \
+1975:14 2010:3 2040:14 2100:3 2130:14 2160:3 2220:14"
+```
+
+The match's speed in this document is the status line's `vsync` between frames 2701 and 3301 of that run.
 
 The port writes its progress to the TTY (the emulator's standard output): `td: the game starts`, each overlay it
 loads, and every 60 frames a line with the heap's use, the renderer's counts and the scene pool's use
@@ -272,10 +282,25 @@ The N64 pad maps onto a DualShock as follows:
 
 `src/psx/gfx_dl.c` runs the game's F3DEX2 lists on the CPU and draws them with the GPU.
 
+How this game uses the N64, as the lists show:
+
+- It never sends a matrix to multiply (G_MTX). It works out each object's combined matrix itself and forces it
+  (gSPForceMatrix, G_MOVEMEM 14).
+- It does not use the Z-buffer for its models: it sorts its objects and draws them in order.
+- It does not use the RSP's lighting. `func_80001930` lights every vertex on the CPU and writes the light into the
+  vertex's alpha; the colour bytes hold the normal. The models' combiner is texel × the shade's alpha.
+- Pictures and text are loaded as IA but drawn with the palette on (TLUT), so they are colour-indexed; a full-screen
+  picture is some seventy tiles with one 256-colour palette.
+- It changes palettes where they lie, to fade a picture or flash it.
+
 - **Geometry.**
   - Matrices are the N64's 16.16 fixed point, multiplied in integers.
   - Vertices are lit as F3DEX2 lights them: each light's direction is turned into the model's space once per
     matrix.
+  - A vertex's four sums go to the GTE (MVMVA): the combined matrix's rotation entries are kept in 14 bits a column,
+    and a vertex in the game's memory is the GTE's vector as it lies. x / w and y / w share one division.
+  - A vertex keeps its colour by the combiner and its texels in the tile until a command changes the state: it is
+    in several triangles.
   - Triangles are clipped in clip space against the near plane and a guard band twice the viewport's size. Every
     primitive therefore fits the GPU's coordinate limits.
 - **Depth.** The PS1 has no depth buffer.
@@ -293,20 +318,25 @@ The N64 pad maps onto a DualShock as follows:
     and RGBA32 become 15-bit.
   - Converted textures are kept in VRAM at x 512–1023 and found again by address, layout and a hash of their bytes,
     checked once a frame. When VRAM is full, the cache starts again.
+  - A palette in the game's RAM is one palette in VRAM, known by its address, however many textures use it. Once a
+    frame it is converted again and sent again if the game has changed it.
   - Uploads go into the frame's GPU list as GP0 0xA0 packets, so they always reach VRAM before the primitives that
     use them.
   - Repeating textures use the GPU's texture window.
 - **Frames.**
   - Two 512×240 framebuffers in VRAM, with the N64's 480 columns in the middle.
-  - Two 96 KiB primitive arenas: one is drawn while the next frame is built in the other.
+  - One 48 KiB primitive arena, or 128 KiB at the top of RAM with 8 MiB (`gfx_dl_arena`). A match's frame is some
+    60 KiB; in 48 the last things drawn are left out (the status line's `drop`).
   - The developer overlay shows the frame, the overlay, the heap and the renderer's counts.
 
 ## What is left
 
-- **Testing.** Run the disc in an emulator, then on hardware, and fix what breaks. In particular:
-  - the backface cull's sign;
-  - the combiner's approximations;
-  - fill rectangles on the depth buffer, which the renderer skips because the colour image is not a framebuffer.
+- **Testing.** In the emulator the game goes from power-on through the title and the menus into a match, and the
+  pictures are right: logos, the intro's photographs, menus, wrestlers, ring, crowd, referee, meters and clock. Not
+  yet tried: the other match types and venues, a match's end, the championship mode, and real hardware. Known faults:
+  - blending by alpha is all, half or nothing, so a fade is three steps;
+  - the costume menu's labels overlap;
+  - the turnbuckle pads are drawn as white triangles.
 - **Memory.** The largest heap users left at boot:
   - the four animation streams' buffers (4 × 0x6200 bytes);
   - overlay 1's 0x2000-command display list (64 KiB);
@@ -333,9 +363,19 @@ The N64 pad maps onto a DualShock as follows:
     face turned away before anything else;
   - `src/psx/memfast.c` is the program's `memcpy`, in words: PSn00bSDK's copies a byte at a time, and the compiler
     calls it for every structure copy.
-  The first scenes now take about 4 retraces a frame, and a later one with a moving model 12 (it took 18). What is
-  left there, by the profile: a quarter in the matrix products of the 163 objects that do move, a quarter in the
-  renderer (vertices and triangles), then `tex_hash`, `guPositionF` and `buildTiledTextureDisplayList`.
+  - patches 0012 to 0014 take the game's other float loops to integers: the models' light (`psx_light_vertices`: a
+    quarter of a match's time before), the arc tangent, the fixed-point matrix (`psx_mtx_f2l`) and a joint's rotation
+    matrix (`psx_euler`). Each is within a part in ten million of the game's result, or a step in 255 for the light;
+    the test checks them.
+  - the matrix product skips one times a number and zero plus a number, to the same bits;
+  - the renderer's vertices go through the GTE, and the usual triangle goes straight into its packet.
+  The first scenes now take about 4 retraces a frame. A match took 38 when it first ran and takes 24.5 now: about
+  two and a half frames a second. By the profile, half of that is the renderer (some 3400 vertices, 3300 triangles
+  asked for and 1500 drawn, 8000 commands a frame), a quarter the matrix products (some 420 a frame: every object's
+  with the camera, which moves, and the wrestlers' joints), a fifth the game's other float sums; the game's own
+  logic is a thirtieth. There is no single large cost left: what remains is many small ones, and the float matrix
+  products, which cost some 300 cycles a term whatever is done to them. Keeping the scene's matrices in fixed point
+  throughout, in place of floats, is the change that would take the next large step.
 - **A frozen screen as a picture.** The front end draws a frame it drew before as a backdrop, in strips whose texture
   is the N64 framebuffer. The framebuffers have no RAM here, so those strips are left out (the status line's `fb`)
   and the backdrop is black. The renderer should keep a copy of the shown frame in VRAM and draw from that.
