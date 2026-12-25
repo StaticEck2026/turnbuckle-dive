@@ -54,12 +54,24 @@ static int has_8mb(void) {
 int main(void) {
     PsxRange heap[5];
     int ranges = 4;
+    int big;
 
     /* The SDK's malloc gets a small region of its own; the startup code gave it all of RAM above the program. */
     InitHeap(SDK_HEAP_START, SDK_HEAP_SIZE);
     printf("Turnbuckle Dive (PS1)\n");
     psx_gfx_init();
     printf("td: the GPU is ready\n");
+    /* Something on the screen from the first moment: the game's own first picture is some seconds of loading away,
+     * and a black screen for that long looks like a disc that did not start. */
+    big = has_8mb();
+    if (!big) {
+        /* no use loading for half a minute to stop at the first large allocation */
+        port_fatal("this build needs 8 MB of RAM. This machine has 2.\n\n"
+                   "DuckStation: Settings, Console,\n  Enable 8MB RAM (Dev Console).\n"
+                   "PCSX-Redux: Emulation, Settings, 8MB.\n"
+                   "Then start the disc again.");
+    }
+    psx_gfx_show_message("Turnbuckle Dive", "Loading: starting the disc drive...");
     if (_end > STACK_BOTTOM) {
         port_fatal("the program ends at %p, past the stack's bottom %p", (void *)_end, (void *)STACK_BOTTOM);
     }
@@ -67,6 +79,7 @@ int main(void) {
         port_fatal("the CD drive could not be started");
     }
     psx_pads_init();
+    psx_gfx_show_message("Turnbuckle Dive", "Loading: reading the game from the disc...");
     psx_rom_open();
     psx_load_section(0);
     printf("td: main's data is loaded\n");
@@ -79,7 +92,7 @@ int main(void) {
     heap[2].end = STACK_BOTTOM;
     heap[3].start = D_800487F0;
     heap[3].end = D_800487F0 + 0x8000;
-    if (has_8mb()) {
+    if (big) {
         /* a development console's other 6 MiB: the game's 2 MiB of N64 heap fit there whole */
         heap[4].start = (uint8_t *)0x80200000;
         /* the top 1.5 MiB is the disc reader's page cache. The heap hands out a range's top first, and the game reads
@@ -94,6 +107,7 @@ int main(void) {
     psx_heap_init(heap, ranges);
     psx_texstore_init();
     printf("td: the game starts\n");
+    psx_gfx_show_message("Turnbuckle Dive", "Loading: starting the game (a few seconds)...");
 
     func_80013108();
     port_fatal("the game's boot loop returned, which the N64's never does");
