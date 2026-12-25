@@ -16,6 +16,13 @@
 #include "fastfloat.h"
 
 uint32_t __mulsf3(uint32_t a, uint32_t b) {
+    /* one times a number is the number: a point's fourth coordinate, a matrix's corner */
+    if (a == 0x3F800000u) {
+        return b;
+    }
+    if (b == 0x3F800000u) {
+        return a;
+    }
     return ff_mul(a, b);
 }
 

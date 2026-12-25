@@ -1463,9 +1463,13 @@ static int wrap_coords(int32_t *c, int n, int period, int size) {
             hi = c[i];
         }
     }
-    k = (lo >> 16) / period;
-    if (lo < 0 && ((lo >> 16) % period) != 0) {
-        k--;
+    if ((period & (period - 1)) == 0) {
+        k = (lo >> 16) >> (31 - clz32((uint32_t)period)); /* the usual case, with no division: a power of two */
+    } else {
+        k = (lo >> 16) / period;
+        if (lo < 0 && ((lo >> 16) % period) != 0) {
+            k--;
+        }
     }
     for (i = 0; i < n; i++) {
         c[i] -= (k * period) << 16;
