@@ -135,10 +135,11 @@ typedef struct {
     int32_t x, y, z, w; /* clip space, 24.8 */
     int32_t s, t;       /* texture coordinates, 10.5, after gSPTexture's scale */
     int16_t sx, sy;     /* the screen position in pixels (the N64's screen), when not clipped */
-    int32_t depth;      /* depth bucket */
     uint8_t r, g, b, a; /* shade */
     uint8_t sr, sg, sb; /* its colour by the combiner, when shade_key is the state's (tri) */
     uint32_t shade_key;
+    int32_t ts, tt;     /* its texels in the tile (tex_coords), when tex_key is the state's */
+    uint32_t tex_key;
     uint8_t out;        /* outside the screen: bit 0..3 x<-w, x>w, y<-w, y>w */
     uint8_t clip;       /* needs clipping: bits 0..3 the guard band, bit 4 the near plane */
 } Vtx32;
@@ -345,6 +346,8 @@ static int depth_of(int32_t w) {
  * what is under 1/8192 of its largest entry: a hundredth of a pixel on the screen. */
 static int32_t g_mr[3][4];
 static int8_t g_ms[4];
+static int g_ms_down;   /* every g_ms is a shift down: the usual case */
+static int32_t g_mt[4]; /* the translation row, 24.8 */
 static int g_mr_dirty = 1;
 /* The same entries for the GTE, which adds three such products in eight cycles (MVMVA) where the CPU takes some forty:
  * the rotation matrix's rows are the x, y and w columns, the light matrix's first row is the z column. */
@@ -368,7 +371,9 @@ static void update_mr(void) {
             g_mr[i][j] = g_mvp.m[i][j] >> sh;
         }
         g_ms[j] = (int8_t)(8 - sh); /* the sum goes down by this many places to 24.8, or up when it is negative */
+        g_mt[j] = g_mvp.m[3][j] >> 8;
     }
+    g_ms_down = g_ms[0] >= 0 && g_ms[1] >= 0 && g_ms[2] >= 0 && g_ms[3] >= 0;
     for (i = 0; i < 3; i++) {
         g_gte_xyw.m[0][i] = (int16_t)g_mr[i][0];
         g_gte_xyw.m[1][i] = (int16_t)g_mr[i][1];
@@ -431,12 +436,20 @@ static void update_lights(void) {
 static void vtx_project(Vtx32 *v) {
     int32_t qx, qy, sx, sy;
 
-    v->out = (v->x < -v->w) | ((v->x > v->w) << 1) | ((v->y < -v->w) << 2) | ((v->y > v->w) << 3);
-    v->clip = (v->x < -2 * v->w) | ((v->x > 2 * v->w) << 1) | ((v->y < -2 * v->w) << 2) |
-              ((v->y > 2 * v->w) << 3) | ((v->z < -v->w || v->w <= 0) << 4);
-    v->depth = depth_of(v->w);
-    if (v->clip) {
-        return;
+    {
+        int32_t x = v->x, y = v->y, w = v->w;
+        uint32_t out = (uint32_t)((x < -w) | ((x > w) << 1) | ((y < -w) << 2) | ((y > w) << 3));
+        uint32_t clip = (uint32_t)((v->z < -w || w <= 0) << 4);
+
+        if (out) {
+            /* only a vertex off the screen can be past the guard band */
+            clip |= (uint32_t)((x < -2 * w) | ((x > 2 * w) << 1) | ((y < -2 * w) << 2) | ((y > 2 * w) << 3));
+        }
+        v->out = (uint8_t)out;
+        v->clip = (uint8_t)clip;
+        if (clip) {
+            return;
+        }
     }
     {
         /* x / w and y / w as 16.16 with one division and in 32 bits: w is over 0 here and x and y are within twice
@@ -469,7 +482,6 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
     unsigned end = (w0 >> 1) & 0x7F;
     unsigned v0 = end - n;
     const int16_t *src = (const int16_t *)seg_addr(w1);
-    const Mat *m;
     unsigned i;
     int lit = (g_geom & G_LIGHTING) != 0;
     int texgen = (g_geom & G_TEXTURE_GEN) != 0;
@@ -479,7 +491,6 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
         return;
     }
     update_mvp();
-    m = &g_mvp;
     g_stats.vertices += n;
     if (lit) {
         update_lights();
@@ -505,8 +516,15 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
                 sum[j] = x * g_mr[0][j] + y * g_mr[1][j] + z * g_mr[2][j];
             }
         }
-        for (j = 0; j < 4; j++) {
-            c[j] = (g_ms[j] >= 0 ? sum[j] >> g_ms[j] : (int32_t)((uint32_t)sum[j] << -g_ms[j])) + (m->m[3][j] >> 8);
+        if (g_ms_down) {
+            c[0] = (sum[0] >> g_ms[0]) + g_mt[0];
+            c[1] = (sum[1] >> g_ms[1]) + g_mt[1];
+            c[2] = (sum[2] >> g_ms[2]) + g_mt[2];
+            c[3] = (sum[3] >> g_ms[3]) + g_mt[3];
+        } else {
+            for (j = 0; j < 4; j++) {
+                c[j] = (g_ms[j] >= 0 ? sum[j] >> g_ms[j] : (int32_t)((uint32_t)sum[j] << -g_ms[j])) + g_mt[j];
+            }
         }
         v->x = c[0];
         v->y = c[1];
@@ -544,6 +562,7 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
         }
         v->a = cn[3];
         v->shade_key = 0;
+        v->tex_key = 0;
         if (!(lit && texgen)) {
             v->s = ((int32_t)src[4] * g_tex_sscale) >> 16;
             v->t = ((int32_t)src[5] * g_tex_tscale) >> 16;
@@ -697,6 +716,8 @@ static int cycle_type(void) {
 }
 
 static void comb_update_now(void);
+static int comb_alpha(int sa);
+static int g_comb_alpha_same = -1; /* the combiner's alpha when it is the same for every shade, else -1 */
 
 static inline void comb_update(void) {
     if (g_comb_dirty) {
@@ -748,6 +769,8 @@ static void comb_update_now(void) {
     }
     g_comb.shade_alpha = g_comb_uses_alpha;
     g_comb_dirty = 0;
+    /* the alpha is the same for every vertex when the shade has no part in it */
+    g_comb_alpha_same = (g_comb.a.cS == 0 && g_comb.a.cTS == 0) ? comb_alpha(0) : -1;
 }
 
 static int clamp8(int32_t v) {
@@ -1463,18 +1486,22 @@ static int wrap_coords(int32_t *c, int n, int period, int size) {
             hi = c[i];
         }
     }
+    if ((uint32_t)(lo >> 16) < (uint32_t)period) {
+        return (hi >> 16) > size; /* the usual case: already in the first period */
+    }
     if ((period & (period - 1)) == 0) {
-        k = (lo >> 16) >> (31 - clz32((uint32_t)period)); /* the usual case, with no division: a power of two */
+        k = (lo >> 16) >> (31 - clz32((uint32_t)period)); /* a power of two: no division */
     } else {
         k = (lo >> 16) / period;
         if (lo < 0 && ((lo >> 16) % period) != 0) {
             k--;
         }
     }
+    k = (k * period) << 16;
     for (i = 0; i < n; i++) {
-        c[i] -= (k * period) << 16;
+        c[i] -= k;
     }
-    hi -= (k * period) << 16;
+    hi -= k;
     return (hi >> 16) > size;
 }
 
@@ -1514,6 +1541,47 @@ static void draw_tri(const SVtx *v0, const SVtx *v1, const SVtx *v2, const Style
         }
         window |= wrap_coords(us, 3, st->period_s, st->tex->w);
         window |= wrap_coords(ts, 3, st->period_t, st->tex->h);
+        if (!window) {
+            /* the usual triangle, straight into its packet: textured, no texture window. Its own tpage word sets
+             * the page and the blend; dithering stays on from the frame's other drawing-mode words. */
+            const TexEntry *tx = st->tex;
+            int tw = tx->w, th = tx->h;
+            uint32_t uv[3];
+
+            for (i = 0; i < 3; i++) {
+                int32_t a = us[i] >> 16, b = ts[i] >> 16;
+
+                a = (a < 0 ? 0 : a > tw ? tw : a) + tx->u0;
+                b = (b < 0 ? 0 : b > th ? th : b) + tx->v0;
+                uv[i] = (uint32_t)(a > 255 ? 255 : a) | (uint32_t)(b > 255 ? 255 : b) << 8;
+            }
+            code = (st->gouraud ? 0x34u : 0x24u) | (st->semi ? 2u : 0u);
+            p = pkt_alloc(st->gouraud ? 9 : 7);
+            if (p == NULL) {
+                return;
+            }
+            p[1] = rgb_word(v0->r, v0->g, v0->b) | code << 24;
+            p[2] = xy_word(v0->x, v0->y);
+            p[3] = uv[0] | (uint32_t)tx->clut << 16;
+            if (st->gouraud) {
+                p[4] = rgb_word(v1->r, v1->g, v1->b);
+                p[5] = xy_word(v1->x, v1->y);
+                p[6] = uv[1] | (uint32_t)(tx->tpage | (st->abr << 5)) << 16;
+                p[7] = rgb_word(v2->r, v2->g, v2->b);
+                p[8] = xy_word(v2->x, v2->y);
+                p[9] = uv[2];
+                p[0] = (9u << 24) | 0xFFFFFF;
+            } else {
+                p[4] = xy_word(v1->x, v1->y);
+                p[5] = uv[1] | (uint32_t)(tx->tpage | (st->abr << 5)) << 16;
+                p[6] = xy_word(v2->x, v2->y);
+                p[7] = uv[2];
+                p[0] = (7u << 24) | 0xFFFFFF;
+            }
+            emit(p, st->depth);
+            g_stats.triangles++;
+            return;
+        }
     }
     p = pkt_alloc(12);
     if (p == NULL) {
@@ -1719,7 +1787,7 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
     comb_update();
     /* The style is the same for every triangle until a command changes the RDP's state (gfx_dl_run counts those in
      * g_state_gen) or the texture cache starts again: working it out finds the texture in the cache each time. */
-    alpha = comb_alpha(v[0]->a);
+    alpha = g_comb_alpha_same >= 0 ? g_comb_alpha_same : comb_alpha(v[0]->a);
     if (g_style_gen != g_state_gen || g_style_alpha != alpha) {
         g_style_ok = style_for_tris(&g_style, alpha);
         g_style_gen = g_state_gen;
@@ -1735,7 +1803,17 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
             sv[i].x = v[i]->sx;
             sv[i].y = v[i]->sy;
             if (textured) {
-                tex_coords(&sv[i], v[i]->s, v[i]->t, g_tex_tile);
+                Vtx32 *m = (Vtx32 *)v[i];
+
+                if (m->tex_key != g_state_gen) {
+                    tex_coords(&sv[i], m->s, m->t, g_tex_tile);
+                    m->ts = sv[i].s;
+                    m->tt = sv[i].t;
+                    m->tex_key = g_state_gen;
+                } else {
+                    sv[i].s = m->ts;
+                    sv[i].t = m->tt;
+                }
             }
             sv[i].r = v[i]->r;
             sv[i].g = v[i]->g;
@@ -1787,7 +1865,7 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
         }
     }
     if (st.depth >= 0) {
-        int d = (v[0]->depth + v[1]->depth + v[2]->depth) / 3;
+        int d = (depth_of(v[0]->w) + depth_of(v[1]->w) + depth_of(v[2]->w)) / 3;
 
         if ((g_oth_l & 0xC00) == 0xC00) {
             d -= 2; /* a decal is drawn over its surface */
