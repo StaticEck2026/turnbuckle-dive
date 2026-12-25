@@ -277,3 +277,102 @@ void psx_scene_depth(uint32_t *dst, const uint32_t *src, const uint32_t *cam, ui
     g_depth[slot].out[2] = s0[8];
     g_depth[slot].out[3] = d;
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * The models' light (patch 0012). The game lights its models itself: for every vertex of every lit model, every
+ * frame, func_80001930 turns the vertex's normal by the model's matrix, normalizes it, takes its dot product with the
+ * direction of the light and writes ambient + scale * dot into the vertex's alpha. That is some forty float
+ * operations, a square root and a division a vertex. The result is a byte, so this does the sum in integers. */
+
+/* the float f times 2^frac as an integer (toward zero); 0 for a NaN or an infinity */
+static int32_t fx_of(uint32_t f, int frac) {
+    uint32_t e = (f >> 23) & 0xFF, m = (f & FRACTION) | IMPLICIT;
+    int sh = 150 - (int)e - frac;
+    int32_t v;
+
+    if (e == 0 || e == 255 || sh >= 24) {
+        return 0;
+    }
+    if (sh >= 0) {
+        v = (int32_t)(m >> sh);
+    } else {
+        v = sh < -7 ? 0x7FFFFFFF : (int32_t)(m << -sh);
+    }
+    return (f & SIGN) ? -v : v;
+}
+
+static uint32_t isqrt32(uint32_t v) {
+    uint32_t r = 0, bit = 0x40000000u;
+
+    while (bit > v) {
+        bit >>= 2;
+    }
+    while (bit != 0) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return r;
+}
+
+typedef struct {
+    uint8_t pad[12];
+    int8_t nx, ny, nz;
+    uint8_t alpha;
+} LitVtx;
+
+/* world: the model's matrix (floats, row vectors); dir: the unit vector toward the light; a vertex's light is
+ * ambient + scale * dot when the dot product is positive, 255 when that is over limit, else ambient. */
+void psx_light_vertices(const uint32_t *world, LitVtx *v, uint32_t count, const uint32_t *dir, uint32_t ambient,
+                        uint32_t scale, int32_t limit) {
+    int32_t m[3][3], l[3];
+    int32_t amb = fx_of(ambient, 8), sc = fx_of(scale, 8), lim = limit << 8;
+    uint32_t emax = 0;
+    int base, i, j;
+
+    /* the matrix's nine as integers with the largest in [2^14, 2^15): their scale falls out with the normalizing */
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            uint32_t e = (world[i * 4 + j] >> 23) & 0xFF;
+
+            if (e != 255 && e > emax) {
+                emax = e;
+            }
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            m[i][j] = fx_of(world[i * 4 + j], 14 + 127 - (int)emax);
+        }
+        l[i] = fx_of(dir[i], 14);
+    }
+    base = amb < 0 ? 0 : amb > 0xFFFF ? 255 : amb >> 8;
+    for (; count != 0; count--, v++) {
+        int32_t nx = v->nx, ny = v->ny, nz = v->nz;
+        /* under 3 * 127 * 2^15, then under 2^15 */
+        int32_t tx = (nx * m[0][0] + ny * m[1][0] + nz * m[2][0]) >> 9;
+        int32_t ty = (nx * m[0][1] + ny * m[1][1] + nz * m[2][1]) >> 9;
+        int32_t tz = (nx * m[0][2] + ny * m[1][2] + nz * m[2][2]) >> 9;
+        int32_t dot = l[0] * tx + l[1] * ty + l[2] * tz; /* under 2^14 times the length */
+        int32_t value = base;
+
+        if (dot > 0) {
+            uint32_t len = isqrt32((uint32_t)(tx * tx) + (uint32_t)(ty * ty) + (uint32_t)(tz * tz));
+
+            if (len != 0) {
+                int32_t dn = dot / (int32_t)len; /* 1.14 */
+                int64_t val = amb + (((int64_t)sc * dn) >> 14);
+
+                value = val > lim ? 255 : val < 0 ? 0 : (int32_t)(val >> 8);
+                if (value > 255) {
+                    value = 255;
+                }
+            }
+        }
+        v->alpha = (uint8_t)value;
+    }
+}

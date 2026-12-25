@@ -1,0 +1,34 @@
+--- a/src/main/func_80001930.c
++++ b/src/main/func_80001930.c
+@@ -10,6 +10,9 @@
+ extern f64 D_8003B0A0;
+ extern f32 D_80048270, D_80048274, D_80048278, D_8004827C, D_80048280;
+ typedef struct V1930 { u8 pad[12]; s8 nx, ny, nz; u8 alpha; } V1930;
++#ifdef TARGET_PSX
++void psx_light_vertices(void *world, V1930 *v, u32 count, f32 *dir, f32 ambient, f32 scale, s32 limit);
++#endif
+ #ifndef TARGET_PC /* on PC, the function reads the object and its work blocks as Nw2SceneObj and Nw2SceneWork */
+ typedef struct L1930 { s32 f0; u8 *model; struct L1930 *next; f32 x, y, z; u8 pad18[20]; s16 count; u8 pad2E[2]; V1930 *vertices; } L1930;
+ typedef struct N1930 { s32 f0; struct N1930 *child, *next; u8 padC[8]; L1930 *list; u8 pad18[2]; u8 enabled; u8 pad1B[0x41]; f32 matrix[16]; } N1930;
+@@ -40,6 +43,21 @@
+                 model = SLOT_TO_PTR(list->owner);
+                 guMtxXFMF(model->world, 0.0f, 0.0f, 0.0f, &sp2C, &sp30, &sp34);
+                 p = SLOT_TO_PTR(list->vtx);
++#ifdef TARGET_PSX
++                /* PS1: no FPU, and this loop is some forty float operations, a square root and a division for every
++                 * vertex of every lit model, every frame. The port's does the same sum in integers
++                 * (src/psx/fastfloat.c): the light it gives a vertex is within one step in 255 of this one's. */
++                {
++                    f32 dir[3];
++
++                    dir[0] = sp20;
++                    dir[1] = sp24;
++                    dir[2] = sp28;
++                    psx_light_vertices(model->world, p, (u32)list->count, dir, D_80048274, D_80048270,
++                                       (s32)D_8003B0A0);
++                    continue;
++                }
++#endif
+                 for (i = 0; i < (u32)list->count; i++, p++) {
+                     guMtxXFMF(model->world, (f32)p->nx, (f32)p->ny, (f32)p->nz, &sp38, &sp3C, &sp40);
+                     sp38 -= sp2C;

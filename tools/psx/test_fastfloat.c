@@ -1,5 +1,5 @@
 /* test_fastfloat.c: checks src/psx/fastfloat.c's __mulsf3, __addsf3, sqrtf and psx_mtx_mul against the host's FPU, bit for bit,
- * and its sine and cosine to within 2e-7.
+ * its sine and cosine to within 2e-7, and its light for a vertex to within one step in 255.
  *
  *     cc -O2 -fno-builtin -o test_fastfloat tools/psx/test_fastfloat.c -lm && ./test_fastfloat
  *
@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define __mulsf3 fast_mulsf3
@@ -128,6 +129,45 @@ int main(void) {
         printf("sine and cosine: worst error %.3g\n", worst);
         if (worst > 2e-7) bad++;
         if (psx_sinf(0) != 0 || psx_sinf(0x80000000) != 0x80000000 || psx_cosf(0) != 0x3F800000) { printf("sin 0 or cos 0\n"); bad++; }
+    }
+    {
+        /* the models' light against the game's loop in floats: a rotation and a scale, a unit light */
+        int worst = 0, t, k;
+
+        for (t = 0; t < 200000; t++) {
+            float m[16], d[3], scale = 0.01f + (float)(rnd() % 4000) * 0.01f, len;
+            float ax = (float)(rnd() % 6283) * 0.001f, ay = (float)(rnd() % 6283) * 0.001f;
+            float amb = (float)(rnd() % 120), sc = (float)(rnd() % 300);
+            uint32_t mu[16], du[3];
+            LitVtx v;
+            float tx, ty, tz, dot, value;
+            int want, diff;
+
+            memset(m, 0, sizeof(m));
+            m[0] = cosf(ay) * scale; m[1] = 0; m[2] = -sinf(ay) * scale;
+            m[4] = sinf(ax) * sinf(ay) * scale; m[5] = cosf(ax) * scale; m[6] = sinf(ax) * cosf(ay) * scale;
+            m[8] = cosf(ax) * sinf(ay) * scale; m[9] = -sinf(ax) * scale; m[10] = cosf(ax) * cosf(ay) * scale;
+            m[12] = 100; m[13] = -50; m[14] = 25; m[15] = 1;
+            d[0] = (float)(int)(rnd() % 201) - 100; d[1] = (float)(int)(rnd() % 201) - 100; d[2] = (float)(rnd() % 100) + 1;
+            len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            for (k = 0; k < 3; k++) { d[k] /= len; du[k] = u(d[k]); }
+            for (k = 0; k < 16; k++) mu[k] = u(m[k]);
+            v.nx = (int8_t)(rnd() % 255 - 127); v.ny = (int8_t)(rnd() % 255 - 127); v.nz = (int8_t)(rnd() % 255 - 127);
+            if (v.nx * v.nx + v.ny * v.ny + v.nz * v.nz < 400) continue; /* the game's normals are long */
+            tx = v.nx * m[0] + v.ny * m[4] + v.nz * m[8];
+            ty = v.nx * m[1] + v.ny * m[5] + v.nz * m[9];
+            tz = v.nx * m[2] + v.ny * m[6] + v.nz * m[10];
+            len = sqrtf(tx * tx + ty * ty + tz * tz);
+            dot = (d[0] * tx + d[1] * ty + d[2] * tz) / len;
+            value = amb;
+            if (dot > 0.0f) { value += sc * dot; if (255.0 < value) value = 255.0f; }
+            want = (int)value;
+            psx_light_vertices(mu, &v, 1, du, u(amb), u(sc), 255);
+            diff = abs((int)v.alpha - want);
+            if (diff > worst) worst = diff;
+        }
+        printf("light: worst difference %d of 255\n", worst);
+        if (worst > 1) bad++;
     }
     printf("%ld pairs and 2000000 matrix products, %ld wrong\n", n, bad);
     return bad != 0;
