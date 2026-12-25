@@ -15,6 +15,9 @@ typedef struct {
     uint32_t cache_flushes; /* times the texture cache filled VRAM and started again */
     uint32_t arena_used;    /* bytes of primitive memory the frame used */
     uint32_t fb_reads;      /* primitives left out: their texture is a framebuffer (gfx_dl.c, tile_key) */
+    uint32_t vertices;      /* vertices transformed */
+    uint32_t tri_cmds;      /* triangles asked for */
+    uint32_t tri_away;      /* of those: off the screen or turned away, dropped before any work */
 } GfxDlStats;
 
 /* Once, after the GPU is reset: the fixed palettes in VRAM. */

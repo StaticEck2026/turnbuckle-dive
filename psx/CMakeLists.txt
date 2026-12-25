@@ -135,7 +135,7 @@ add_executable(tdive.elf
     ${TD_ROOT}/src/psx/memfast.c)
 set_source_files_properties(${TD_ROOT}/src/psx/memfast.c PROPERTIES COMPILE_OPTIONS -fno-tree-loop-distribute-patterns)
 add_dependencies(tdive.elf td_psx_game_vars)
-target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)
+target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -g -Wall -Wextra)
 option(TD_PSX_INFO "Show the developer's frame, heap and renderer figures over the picture" OFF)
 if(TD_PSX_INFO)
     target_compile_definitions(tdive.elf PRIVATE PSX_SHOW_INFO)

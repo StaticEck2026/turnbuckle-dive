@@ -309,10 +309,43 @@ static int depth_of(int32_t w) {
 /* ---------------------------------------------------------------------------------------------------------------
  * Matrices and lights. */
 
+/* The combined matrix for the vertices' sums in 32 bits: each column's three rotation entries moved down to 14 bits
+ * (g_mr, by g_ms[column] places), so that a vertex's three products with them add up within 31 bits. A column loses
+ * what is under 1/8192 of its largest entry: a hundredth of a pixel on the screen. */
+static int32_t g_mr[3][4];
+static int8_t g_ms[4];
+static int g_mr_dirty = 1;
+
+static void update_mr(void) {
+    int i, j;
+
+    for (j = 0; j < 4; j++) {
+        uint32_t big = 0;
+        int bits, sh;
+
+        for (i = 0; i < 3; i++) {
+            int32_t e = g_mvp.m[i][j];
+
+            big |= (uint32_t)(e < 0 ? ~e : e);
+        }
+        bits = 32 - clz32(big);
+        sh = bits > 14 ? bits - 14 : 0;
+        for (i = 0; i < 3; i++) {
+            g_mr[i][j] = g_mvp.m[i][j] >> sh;
+        }
+        g_ms[j] = (int8_t)(8 - sh); /* the sum goes down by this many places to 24.8, or up when it is negative */
+    }
+    g_mr_dirty = 0;
+}
+
 static void update_mvp(void) {
     if (g_mvp_dirty) {
         mtx_mul(&g_mvp, &g_mv[g_mv_sp], &g_proj);
         g_mvp_dirty = 0;
+        g_mr_dirty = 1;
+    }
+    if (g_mr_dirty) {
+        update_mr();
     }
 }
 
@@ -361,8 +394,16 @@ static void vtx_project(Vtx32 *v) {
     if (v->clip) {
         return;
     }
-    qx = div16(v->x, v->w);
-    qy = div16(v->y, v->w);
+    {
+        /* x / w and y / w as 16.16, with one division: w is over 0 here and x and y are within twice w */
+        int sh = 31 - clz32((uint32_t)v->w);
+        int d = sh > 15 ? sh - 15 : 0;
+        uint32_t wn = (uint32_t)v->w >> d;
+        uint32_t rc = wn > 1 ? 0x80000000u / wn : 0x7FFFFFFFu;
+
+        qx = (int32_t)(((int64_t)v->x * (int32_t)rc) >> (15 + d));
+        qy = (int32_t)(((int64_t)v->y * (int32_t)rc) >> (15 + d));
+    }
     sx = g_vp_trans[0] + (int32_t)(((int64_t)qx * g_vp_scale[0]) >> 16);
     sy = g_vp_trans[1] - (int32_t)(((int64_t)qy * g_vp_scale[1]) >> 16);
     v->sx = (int16_t)((sx + 2) >> 2);
@@ -384,6 +425,7 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
     }
     update_mvp();
     m = &g_mvp;
+    g_stats.vertices += n;
     if (lit) {
         update_lights();
     }
@@ -392,14 +434,18 @@ static void cmd_vtx(uint32_t w0, uint32_t w1) {
         int32_t x = src[0], y = src[1], z = src[2];
         const uint8_t *cn = (const uint8_t *)(src + 6);
 
-        v->x = (int32_t)(((int64_t)x * m->m[0][0] + (int64_t)y * m->m[1][0] + (int64_t)z * m->m[2][0] +
-                          (int64_t)m->m[3][0]) >> 8);
-        v->y = (int32_t)(((int64_t)x * m->m[0][1] + (int64_t)y * m->m[1][1] + (int64_t)z * m->m[2][1] +
-                          (int64_t)m->m[3][1]) >> 8);
-        v->z = (int32_t)(((int64_t)x * m->m[0][2] + (int64_t)y * m->m[1][2] + (int64_t)z * m->m[2][2] +
-                          (int64_t)m->m[3][2]) >> 8);
-        v->w = (int32_t)(((int64_t)x * m->m[0][3] + (int64_t)y * m->m[1][3] + (int64_t)z * m->m[2][3] +
-                          (int64_t)m->m[3][3]) >> 8);
+        int32_t c[4];
+        int j;
+
+        for (j = 0; j < 4; j++) {
+            int32_t sum = x * g_mr[0][j] + y * g_mr[1][j] + z * g_mr[2][j];
+
+            c[j] = (g_ms[j] >= 0 ? sum >> g_ms[j] : (int32_t)((uint32_t)sum << -g_ms[j])) + (m->m[3][j] >> 8);
+        }
+        v->x = c[0];
+        v->y = c[1];
+        v->z = c[2];
+        v->w = c[3];
         if (lit) {
             int32_t nx = (int8_t)cn[0], ny = (int8_t)cn[1], nz = (int8_t)cn[2];
             int32_t r = g_light[g_numlights].col[0], g = g_light[g_numlights].col[1],
@@ -583,7 +629,15 @@ static int cycle_type(void) {
     return (g_oth_h >> 20) & 3; /* 0 one cycle, 1 two, 2 copy, 3 fill */
 }
 
-static void comb_update(void) {
+static void comb_update_now(void);
+
+static inline void comb_update(void) {
+    if (g_comb_dirty) {
+        comb_update_now();
+    }
+}
+
+static void comb_update_now(void) {
     int cycles = cycle_type() == 1 ? 2 : 1;
     int ch, cyc;
     uint32_t w0 = g_comb0, w1 = g_comb1;
@@ -597,9 +651,6 @@ static void comb_update(void) {
     int aD[2] = {(int)((w1 >> 9) & 7), (int)(w1 & 7)};
     Poly alpha = poly_const(0);
 
-    if (!g_comb_dirty) {
-        return;
-    }
     for (cyc = 0; cyc < cycles; cyc++) {
         Poly prev = alpha;
 
@@ -1577,7 +1628,9 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
     v[0] = &g_vtx[i0];
     v[1] = &g_vtx[i1];
     v[2] = &g_vtx[i2];
+    g_stats.tri_cmds++;
     if (v[0]->out & v[1]->out & v[2]->out) {
+        g_stats.tri_away++;
         return;
     }
     cull = (int)(g_geom & (G_CULL_FRONT | G_CULL_BACK));
@@ -1587,6 +1640,7 @@ static void tri(unsigned i0, unsigned i1, unsigned i2) {
         int area = (v[1]->sx - v[0]->sx) * (v[2]->sy - v[0]->sy) - (v[1]->sy - v[0]->sy) * (v[2]->sx - v[0]->sx);
 
         if (area == 0 || ((cull & G_CULL_BACK) && area > 0) || ((cull & G_CULL_FRONT) && area < 0)) {
+            g_stats.tri_away++;
             return;
         }
         cull = 0;
@@ -1941,6 +1995,7 @@ static void cmd_movemem(uint32_t w0, uint32_t w1) {
         /* gSPForceMatrix: the combined matrix as it is, until a G_MTX makes another. The game multiplies its own
          * matrices (func_80001EA8) and sends every object's this way; it never sends a G_MTX. */
         mtx_read(&g_mvp, (const uint32_t *)src);
+        g_mr_dirty = 1;
         g_mvp_dirty = 0;
     } else if (index == 10) { /* G_MV_LIGHT */
         unsigned slot = offset / 24;

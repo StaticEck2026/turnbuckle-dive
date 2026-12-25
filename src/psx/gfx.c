@@ -69,7 +69,8 @@ void psx_gfx_end_frame(void) {
         gfx_dl_stats(&s);
         FntPrint(-1, "TURNBUCKLE DIVE PS1  FRAME %d  OVL %d\n", (int)psx_frames(), psx_overlay());
         FntPrint(-1, "HEAP %dK/%dK PEAK %dK\n", (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10));
-        FntPrint(-1, "CMD %d TRI %d RECT %d TEX %d\n", (int)s.commands, (int)s.triangles, (int)s.rects,
+        FntPrint(-1, "CMD %d TRI %d RECT %d TEX %d\n", (int)s.commands, (int)s.vertices, (int)s.triangles, (int)s.tri_cmds, (int)s.tri_away,
+           (int)s.rects,
                  (int)s.texture_loads);
         FntPrint(-1, "PRIM %dK DROP %d UNK %d FLUSH %d\n", (int)(s.arena_used >> 10), (int)s.dropped,
                  (int)s.unknown, (int)s.cache_flushes);
@@ -132,9 +133,10 @@ void psx_log_status(void) {
     gfx_dl_stats(&s);
     psx_mtx_stats(&mtx_done, &mtx_skipped); /* since the last line */
     printf("td: spu %dK in %d textures\n", (int)(spu >> 10), (int)objs);
-    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d fb %d unk %d pool %d objs %d mtx %d+%d cd %d\n",
+    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d vtx %d tri %d/%d-%d rect %d tex %d prim %dK drop %d fb %d unk %d pool %d objs %d mtx %d+%d cd %d\n",
            (int)psx_frames(), VSync(-1), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
-           (int)s.commands, (int)s.triangles, (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),
+           (int)s.commands, (int)s.vertices, (int)s.triangles, (int)s.tri_cmds, (int)s.tri_away,
+           (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),
            (int)s.dropped, (int)s.fb_reads, (int)s.unknown, (int)D_80047060, (int)D_80047062, (int)mtx_done,
            (int)mtx_skipped, (int)(psx_cd_reads() - g_cd_seen));
     g_cd_seen = psx_cd_reads();
