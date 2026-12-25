@@ -301,7 +301,17 @@ The N64 pad maps onto a DualShock as follows:
   - the menus' pictures (`func_8000670C`).
   A match loads more textures than SPU RAM holds; those then stay in the heap. To run on a retail PS1 the front end
   needs about 160 KiB more (its menus); a match will need much more.
-- **Speed.** In the emulator the menus draw about 3 frames a second, where the game wants 30.
+- **Speed.** The game wants 30 frames a second, a frame every 2 vertical retraces. The status line's `vsync` counts
+  retraces, so two lines give the retraces a frame took. The front end's first scene (344 objects) took 15 at first
+  and takes about 6 now. A profile (the PC sampled at each retrace by a PCSX-Redux Lua script) had four fifths of the
+  time in float arithmetic, most of it in the 4x4 matrix product the game does for each scene object each frame:
+  - `src/psx/fastfloat.c` has `__mulsf3`, `__addsf3` and `sqrtf` for the PS1, to the same bits as IEEE 754 and so as
+    compiler-rt and the N64 (`tools/psx/test_fastfloat.c` checks them against the host's FPU);
+  - patch 0009 sends the game's three matrix products to `psx_mtx_mul`, which skips a product whose two matrices and
+    result are as they were the last time (the status line's `mtx` is computed+skipped), skips the terms with a zero,
+    and does the rest without a call for each.
+  What is left there: the renderer's texture cache (`tex_hash`, `tex_upload`), the point `func_80001EA8` transforms
+  for each object, and `func_8000F710`.
   - Soft-float arithmetic is slow, and the game does much of it in double precision.
   - The vertex transform could use the GTE.
 - **Sound.** `Mus*` are silent stubs. The N64 sequences and samples would need a player on the SPU.

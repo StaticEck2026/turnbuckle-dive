@@ -68,4 +68,9 @@ void psx_texstore_stats(uint32_t *used, uint32_t *objects);
 void func_80013108(void); /* the boot loop */
 void port_render_frame(void);
 
+/* fastfloat.c: the game's 4x4 matrix products; psx_mtx_stats gives how many were computed and how many were found
+ * unchanged since it was last called. */
+void psx_mtx_mul(uint32_t *dst, const uint32_t *a, const uint32_t *b);
+void psx_mtx_stats(uint32_t *done, uint32_t *skipped);
+
 #endif

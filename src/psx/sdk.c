@@ -482,8 +482,9 @@ void func_8001613C(int32_t mode) {
     (void)mode;
 }
 
-/* ---- The C library's sqrtf, which the game calls; the R3000 has no square root (and no FPU). ---- */
-float sqrtf(float x) {
+/* ---- The C library's sqrtf is src/psx/fastfloat.c's; this takes the cases it leaves: zeros, negatives, denormals,
+ * infinities and NaNs. ---- */
+float psx_slow_sqrtf(float x) {
     union {
         float f;
         uint32_t u;

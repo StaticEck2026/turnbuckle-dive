@@ -114,17 +114,20 @@ void psx_clear_framebuffers(void) {
 
 /* One line on the TTY about the frame: what the developer overlay shows, for runs without a screen. */
 extern int16_t D_80047060; /* the scene's scratch blocks used this frame (func_80001694.s pool) */
+extern int16_t D_80047062; /* the scene's objects this frame (func_80001544) */
 
 void psx_log_status(void) {
-    uint32_t total, used, peak, spu, objs;
+    uint32_t total, used, peak, spu, objs, mtx_done, mtx_skipped;
     GfxDlStats s;
 
     psx_heap_stats(&total, &used, &peak);
     psx_texstore_stats(&spu, &objs);
     gfx_dl_stats(&s);
+    psx_mtx_stats(&mtx_done, &mtx_skipped); /* since the last line */
     printf("td: spu %dK in %d textures\n", (int)(spu >> 10), (int)objs);
-    printf("td: frame %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d unk %d pool %d\n",
-           (int)psx_frames(), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
+    printf("td: frame %d vsync %d ovl %d heap %dK/%dK peak %dK cmd %d tri %d rect %d tex %d prim %dK drop %d unk %d pool %d objs %d mtx %d+%d\n",
+           (int)psx_frames(), VSync(-1), psx_overlay(), (int)(used >> 10), (int)(total >> 10), (int)(peak >> 10),
            (int)s.commands, (int)s.triangles, (int)s.rects, (int)s.texture_loads, (int)(s.arena_used >> 10),
-           (int)s.dropped, (int)s.unknown, (int)D_80047060);
+           (int)s.dropped, (int)s.unknown, (int)D_80047060, (int)D_80047062, (int)mtx_done,
+           (int)mtx_skipped);
 }

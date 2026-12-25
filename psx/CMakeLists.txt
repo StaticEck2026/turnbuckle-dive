@@ -111,6 +111,9 @@ foreach(line IN LISTS TD_RT_LINES)
 endforeach()
 add_library(td_psx_softfp STATIC ${TD_RT_SOURCES})
 target_compile_options(td_psx_softfp PRIVATE ${TD_PSX_FLAGS} -O2 -w)
+# src/psx/fastfloat.c is __mulsf3 and __addsf3 for the common cases; compiler-rt's own take the rest under these names.
+set_source_files_properties(${TD_RT_DIR}/mulsf3.c PROPERTIES COMPILE_DEFINITIONS __mulsf3=psx_slow_mulsf3)
+set_source_files_properties(${TD_RT_DIR}/addsf3.c PROPERTIES COMPILE_DEFINITIONS __addsf3=psx_slow_addsf3)
 
 # --- The port and the program -----------------------------------------------------------------------------------
 # The game's variables at their N64 addresses, the framebuffers' names and the functions' old names, for the linker.
@@ -127,7 +130,8 @@ add_executable(tdive.elf
     ${TD_ROOT}/src/psx/sdk.c
     ${TD_ROOT}/src/psx/gfx.c
     ${TD_ROOT}/src/psx/gfx_dl.c
-    ${TD_ROOT}/src/psx/texstore.c)
+    ${TD_ROOT}/src/psx/texstore.c
+    ${TD_ROOT}/src/psx/fastfloat.c)
 add_dependencies(tdive.elf td_psx_game_vars)
 target_compile_options(tdive.elf PRIVATE ${TD_PSX_FLAGS} -O2 -Wall -Wextra)
 # TD_PSX_LOG_LOADS: the program names every resource it loads on the TTY, for tools/psx/load_order.py, which writes the
