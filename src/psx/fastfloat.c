@@ -270,6 +270,7 @@ static struct {
     uint16_t fx; /* 1: its matrix is in g_view */
 } g_depth[SEEN];
 
+static uint32_t isqrt32(uint32_t v);
 static int scene_depth_fixed(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0);
 
 void psx_scene_depth(uint32_t *dst, const uint32_t *src, const uint32_t *cam, uint32_t *s0) {
@@ -603,9 +604,26 @@ static int scene_depth_fixed(uint32_t *dst, const uint32_t *src, const uint32_t 
     s0[6] = fx16_float(t[0]);
     s0[7] = fx16_float(t[1]);
     s0[8] = fx16_float(t[2]);
+    {
+        /* the depth is for the sort: z * 1024 plus the distance from the middle, for which an integer root's 15 bits
+         * do */
+        uint32_t ax = (uint32_t)(t[0] < 0 ? -t[0] : t[0]), ay = (uint32_t)(t[1] < 0 ? -t[1] : t[1]);
+        uint32_t big = ax > ay ? ax : ay;
+        int sh = 0;
+
+        while ((big >> sh) >= 0x8000u) {
+            sh++;
+        }
+        ax >>= sh;
+        ay >>= sh;
+        d = ff_add(d, ff_mul(s0[8], 0x44800000u)); /* 1024.0f */
+        d = ff_add(d, fx16_float((int32_t)(isqrt32(ax * ax + ay * ay) << sh)));
+        goto done;
+    }
 depth:
     d = ff_add(d, ff_mul(s0[8], 0x44800000u)); /* 1024.0f */
     d = ff_add(d, sqrtf(ff_add(ff_mul(s0[6], s0[6]), ff_mul(s0[7], s0[7]))));
+done:
     s0[10] = d;
     g_depth[slot].out[0] = s0[6];
     g_depth[slot].out[1] = s0[7];
