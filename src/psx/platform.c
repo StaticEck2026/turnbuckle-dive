@@ -202,14 +202,30 @@ static uint32_t g_extents;
 static uint32_t g_res_count, g_index_off;
 static uint32_t g_entry[ENTRY_WORDS];
 
+/* Waits for the drive to finish its last command. A read ends with a CdlPause that PSn00bSDK sends from its interrupt
+ * handler, and CdReadSync waits for that only as long as a counted loop lasts, which is less than a pause can take.
+ * A command sent while the pause's interrupt is still to come is then cut in two by it: the handler empties the
+ * parameter buffer under the command, the drive answers "wrong number of parameters", and the SDK's state and the
+ * drive's no longer agree. So nothing is sent until the pause is over; the wait is by the retrace counter. */
+static void cd_idle(void) {
+    int until = VSync(-1) + 300;
+
+    while (CdSync(1, NULL) == CdlNoIntr && VSync(-1) < until) {
+    }
+}
+
 static void cd_read(uint32_t sector, uint32_t count, void *dst) {
     CdlLOC loc;
     int tries;
 
     for (tries = 0; tries < 8; tries++) {
+        cd_idle();
         CdIntToPos(g_rom_lba + (int)sector, &loc);
-        CdControl(CdlSetloc, &loc, NULL);
+        if (!CdControl(CdlSetloc, &loc, NULL)) {
+            continue;
+        }
         if (CdRead((int)count, (uint32_t *)dst, CdlModeSpeed) && CdReadSync(0, NULL) == 0) {
+            cd_idle();
             return;
         }
     }
