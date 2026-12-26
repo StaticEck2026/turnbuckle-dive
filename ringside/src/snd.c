@@ -37,3 +37,5 @@ void snd_play(int s, int vol, int pitch) {
 void snd_crowd(int vol) {
     SpuSetVoiceVolume(23, vol, vol);
 }
+
+int snd_level(void) { return SPU_CH_ADSR_VOL(23); }

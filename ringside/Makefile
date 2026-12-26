@@ -8,7 +8,7 @@ LIB = $(PSN00BSDK)/lib/libpsn00b
 B = build
 CFLAGS = -march=r3000 -mtune=r3000 -mabi=32 -msoft-float -mno-abicalls -fno-pic -G0 -ffreestanding -nostdinc \
   -isystem $(INC) -isystem $(shell $(CC) -print-file-name=include) -I$(B)/gen -Isrc -O2 -std=gnu17 -Wall -Wextra \
-  -Wno-unused-parameter -Wno-cast-function-type -ffunction-sections -fdata-sections
+  -Wno-unused-parameter -Wno-cast-function-type -ffunction-sections -fdata-sections $(EXTRA)
 OBJS = $(addprefix $(B)/,main.o match.o ai.o gfx.o snd.o data.o blobs.o)
 LIBS = $(foreach l,psxgpu psxgte psxspu psxetc psxapi c,$(LIB)/release/lib$(l)_exe_nogprel.a) $(shell $(CC) -print-libgcc-file-name)
 

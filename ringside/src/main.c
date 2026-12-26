@@ -8,7 +8,7 @@
 #include "snd.h"
 
 static uint8_t padbuf[2][34];
-volatile struct { uint32_t frames, retraces, worst, prims; int32_t lock; } dbg = {0, 0, 0, 0, 0};
+volatile struct { uint32_t frames, retraces, worst, prims; int32_t crowd; } dbg = {0, 0, 0, 0, 0};
 
 #define TAP 9           /* a button held for longer than this many sixtieths is held */
 static int was[2], since[2][2], cam_heading;
@@ -70,7 +70,7 @@ int main(void) {
         gfx_begin();
         match_draw(dt);
         dt = gfx_end();
-        dbg.frames++; dbg.retraces += dt; dbg.prims = gfx_prims;
+        dbg.frames++; dbg.retraces += dt; dbg.prims = gfx_prims; dbg.crowd = snd_level();
         if ((uint32_t)dt > dbg.worst && dbg.frames > 5) dbg.worst = dt;
         rnd(2);
     }

@@ -4,6 +4,7 @@
 #include <psxgpu.h>
 #include <psxgte.h>
 #include <inline_c.h>
+#include <hwregs_c.h>
 #include "gfx.h"
 
 /* The SDK's loads do not tell the compiler that they read memory: without this it drops what was just written there. */
@@ -66,6 +67,7 @@ static void tex8(const uint8_t *t, const uint8_t *pal, int x, int w, int row, ui
     *cl = getClut(0, 480 + row);
 }
 
+static void build_arena(void);
 void gfx_init(void) {
     int i;
     ResetGraph(0);
@@ -88,6 +90,7 @@ void gfx_init(void) {
     for (i = 0; i < 3; i++) tp_hud[i] = getTPage(0, i, 832, 0);
     for (i = 0; i < 8; i++) cl_hud[i] = getClut(0, 486 + i);
     gte_SetGeomOffset(W / 2, H / 2);
+    build_arena();
     SetDispMask(1);
 }
 
@@ -99,13 +102,28 @@ void gfx_begin(void) {
 }
 
 int gfx_end(void) {
-    int n, now;
+    int n;
     gfx_prims = (int)(pp - prim[db]);
-    n = VSync(-1) - shown;
-    gfx_cpu = n;
+#ifdef STATS
+    static int t0;
+    gfx_cpu = (TIMER_VALUE(1) - t0) & 0xFFFF;
+#endif
     DrawSync(0);
-    now = VSync(0);
-    (void)now;
+#ifdef STATS
+    gfx_gpu = (TIMER_VALUE(1) - t0) & 0xFFFF;
+#endif
+    /* sixty pictures a second for as long as it keeps up; an even thirty, for a few seconds, when it does not */
+    {
+        static int late, calm;
+        do VSync(0); while (calm && VSync(-1) - shown < 2);
+        if (calm) calm--;
+        else if (VSync(-1) - shown > 1) { late += 4; if (late > 60) { late = 0; calm = 150; } }
+        else if (late) late--;
+    }
+#ifdef STATS
+    TIMER_CTRL(1) = 0x100;
+    t0 = TIMER_VALUE(1);
+#endif
     n = VSync(-1) - shown;
     shown = VSync(-1);
     PutDispEnv(&disp[db]);
@@ -181,26 +199,36 @@ static void shadow(int x, int y, int z, int r) {
 
 void gfx_body(int model, const Pose *ps) {
     const Model *m = &models[model];
-    MATRIX rot[BONES], local, s, lm;
-    int pos[BONES][3], b, i;
+    /* the matrices live in the scratchpad, which is as fast as a register's neighbour */
+    typedef struct { MATRIX rot[BONES], local, s, lm; int pos[BONES][3]; } Fast;
+    Fast *const f = (Fast *)0x1F800000;
+    MATRIX *const rot = f->rot;
+    int (*const pos)[3] = f->pos;
+    int b, i;
     const Quad *q = m->q, *qe = q + m->nq;
     uint32_t t0 = (uint32_t)cl_body[model] << 16, t1 = (uint32_t)tp_body[model] << 16;
-    static const uint8_t shade_bone[6] = {0, 1, 2, 9, 12, 8};
+    const int tiny = model == 2 ? 0x7FFFFFFF : 14;
+    static const uint8_t shade_bone[4] = {0, 9, 12, 1};
 
     quat_matrix(ps->q[0], &rot[0]);
     pos[0][0] = ps->p[0]; pos[0][1] = ps->p[1]; pos[0][2] = ps->p[2];
     for (b = 1; b < BONES; b++) {
         const Bone *bn = &bones[b];
         const MATRIX *r = &rot[bn->parent];
-        quat_matrix(ps->q[b], &local);
-        MulMatrix0((MATRIX *)r, &local, &rot[b]);
+        quat_matrix(ps->q[b], &f->local);
+        MulMatrix0((MATRIX *)r, &f->local, &rot[b]);
         for (i = 0; i < 3; i++)
             pos[b][i] = pos[bn->parent][i] + ((r->m[i][0] * bn->off[0] + r->m[i][1] * bn->off[1] + r->m[i][2] * bn->off[2]) >> 12);
     }
     world_matrix();
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < 4; i++) {
         b = shade_bone[i];
-        shadow(pos[b][0], pos[b][1], pos[b][2], b == 1 ? 330 : b == 0 ? 280 : b == 2 ? 190 : 170);
+        if (i && model == 2) break;
+        if (b == 1) {   /* the chest's only when it is not above the hips */
+            int dx = pos[1][0] - pos[0][0], dz = pos[1][2] - pos[0][2];
+            if (dx * dx + dz * dz < 120 * 120) break;
+        }
+        shadow(pos[b][0], pos[b][1], pos[b][2], b <= 1 ? 300 : 170);
     }
     SYNC; gte_SetColorMatrix(&light_col);
     gte_SetBackColor(60, 60, 68);
@@ -210,12 +238,12 @@ void gfx_body(int model, const Pose *ps) {
     }
     for (b = 0; b < BONES; b++) {
         int dx = pos[b][0] - cam_pos[0], dy = pos[b][1] - cam_pos[1], dz = pos[b][2] - cam_pos[2];
-        MulMatrix0(&view, &rot[b], &s);
-        for (i = 0; i < 3; i++) s.t[i] = (view.m[i][0] * dx + view.m[i][1] * dy + view.m[i][2] * dz) >> 12;
-        MulMatrix0((MATRIX *)&light_dir, &rot[b], &lm);
-        SYNC; gte_SetRotMatrix(&s);
-        SYNC; gte_SetTransMatrix(&s);
-        SYNC; gte_SetLightMatrix(&lm);
+        MulMatrix0(&view, &rot[b], &f->s);
+        for (i = 0; i < 3; i++) f->s.t[i] = (view.m[i][0] * dx + view.m[i][1] * dy + view.m[i][2] * dz) >> 12;
+        MulMatrix0((MATRIX *)&light_dir, &rot[b], &f->lm);
+        SYNC; gte_SetRotMatrix(&f->s);
+        SYNC; gte_SetTransMatrix(&f->s);
+        SYNC; gte_SetLightMatrix(&f->lm);
         for (i = m->first[b]; i < m->first[b + 1]; i += 3) {
             SYNC; gte_ldv3c(&m->v[i]);
             gte_rtpt();
@@ -239,6 +267,17 @@ void gfx_body(int model, const Pose *ps) {
                   *(uint32_t *)((uint8_t *)szs + q->i[2]) + *(uint32_t *)((uint8_t *)szs + q->i[3])) >> 6;
         if (z < 12) continue;
         if (z > 1023) z = 1023;
+        if (area < tiny) {   /* too small to show a gradient, whose setting up costs the GPU twice as much */
+            p[1] = *(uint32_t *)((uint8_t *)rgbs + q->i[0]) - 0x10000000;
+            p[2] = a; p[3] = q->uv[0] | t0;
+            p[4] = bb; p[5] = q->uv[1] | t1;
+            p[6] = c; p[7] = q->uv[2];
+            p[8] = *(uint32_t *)((uint8_t *)sxy + q->i[3]); p[9] = q->uv[3];
+            p[0] = 9u << 24 | (o[z] & 0xFFFFFF);
+            o[z] = (uint32_t)p & 0xFFFFFF;
+            pp += 40;
+            continue;
+        }
         p[1] = *(uint32_t *)((uint8_t *)rgbs + q->i[0]);
         p[2] = a;
         p[3] = q->uv[0] | t0;
@@ -259,42 +298,61 @@ void gfx_body(int model, const Pose *ps) {
     world_matrix();
 }
 
-/* a flat textured quad of the world; ot: where it goes, or by its depth from `ot` on when by is set */
-static void wq(const SVECTOR *v, int u, int w_, int v0, int h_, uint16_t tp, uint16_t cl, int c, int at, int by) {
-    POLY_FT4 *p = (POLY_FT4 *)pp;
-    int z[4], area, x;
-    if (pp > pend) return;
-    SYNC; gte_ldv3c(v);
-    gte_rtpt();
-    gte_stsxy3(&p->x0, &p->x1, &p->x2);
-    gte_stsz3c(z);
-    gte_nclip();
-    gte_stopz(&area);
-    if (area <= 0) return;
-    SYNC; gte_ldv0(&v[3]);
-    gte_rtps();
-    gte_stsxy(&p->x3);
-    gte_stsz(&z[3]);
-    if (z[0] < NEAR || z[1] < NEAR || z[2] < NEAR || z[3] < NEAR) return;
-    x = 0;
-    if (p->x0 < 0 && p->x1 < 0 && p->x2 < 0 && p->x3 < 0) x = 1;
-    if (p->x0 >= W && p->x1 >= W && p->x2 >= W && p->x3 >= W) x = 1;
-    if (p->y0 < 0 && p->y1 < 0 && p->y2 < 0 && p->y3 < 0) x = 1;
-    if (p->y0 >= H && p->y1 >= H && p->y2 >= H && p->y3 >= H) x = 1;
-    if (x) return;
-    setPolyFT4(p);
-    setRGB0(p, c, c, c);
-    if (u + w_ > 255) w_ = 255 - u;
-    if (v0 + h_ > 255) h_ = 255 - v0;
-    setUVWH(p, u, v0, w_, h_);
-    p->tpage = tp;
-    p->clut = cl;
-    if (by) {
-        at += (z[0] + z[1] + z[2] + z[3]) >> 6;
-        if (at >= OTN) at = OTN - 1;
+/* the arena's flat quads are worked out once and kept in tables */
+typedef struct { SVECTOR v[4]; uint32_t uv[4]; uint32_t code; uint16_t at; uint16_t kind; } Flat;
+enum { K_PLAIN, K_CROWD0, K_CROWD1 };
+static Flat flats[96 * 4];
+static struct { int first, n; } group[4][3];      /* each side's apron, floor, and what stands behind it */
+static int nflat;
+
+static void flat(const SVECTOR *v, int u, int w_, int v0, int h_, uint16_t tp, uint16_t cl, int c, int at, int kind) {
+    Flat *f = &flats[nflat++];
+    int i;
+    for (i = 0; i < 4; i++) f->v[i] = v[i];
+    f->uv[0] = (uint32_t)cl << 16 | v0 << 8 | u;
+    f->uv[1] = (uint32_t)tp << 16 | v0 << 8 | (u + w_);
+    f->uv[2] = (v0 + h_) << 8 | u;
+    f->uv[3] = (v0 + h_) << 8 | (u + w_);
+    f->code = 0x2C000000 | c << 16 | c << 8 | c;
+    f->at = at;
+    f->kind = kind;
+}
+
+static void draw_flats(int first, int n, int phase, int bright) {
+    const Flat *f = &flats[first], *e = f + n;
+    for (; f < e; f++) {
+        uint32_t *p = (uint32_t *)pp;
+        uint32_t a, b, c, d, z0, z1, z2, z3, all, any, flip;
+        int area;
+        gte_ldv3c(f->v);
+        gte_rtpt();
+        gte_nclip();
+        gte_stopz(&area);
+        if (area <= 0) continue;
+        __asm__ volatile("mfc2 %0, $12; mfc2 %1, $13; mfc2 %2, $14; mfc2 %3, $17; mfc2 %4, $18; mfc2 %5, $19; nop"
+                         : "=r"(a), "=r"(b), "=r"(c), "=r"(z0), "=r"(z1), "=r"(z2));
+        if (z0 < NEAR || z1 < NEAR || z2 < NEAR) continue;
+        gte_ldv0(&f->v[3]);
+        gte_rtps();
+        __asm__ volatile("mfc2 %0, $14; mfc2 %1, $19; nop" : "=r"(d), "=r"(z3));
+        if (z3 < NEAR) continue;
+        /* all four off one edge: the sign bits of x and y, and of their distance past the far edges */
+        all = a & b & c & d;
+        any = ((a & 0xFFFF) + (0x8000 - W)) & ((b & 0xFFFF) + (0x8000 - W)) & ((c & 0xFFFF) + (0x8000 - W)) & ((d & 0xFFFF) + (0x8000 - W));
+        if (all & 0x80008000) continue;
+        if ((any & 0x8000) && !((a | b | c | d) & 0x8000)) continue;
+        if ((int)a >> 16 >= H && (int)b >> 16 >= H && (int)c >> 16 >= H && (int)d >> 16 >= H) continue;
+        flip = f->kind && ((phase + f->kind) & 1) ? 0x8000 : 0;
+        p[0] = 9u << 24 | (o[f->at] & 0xFFFFFF);
+        p[1] = f->code + (f->kind ? bright : 0);
+        p[2] = a; p[3] = f->uv[0] + flip;
+        p[4] = b; p[5] = f->uv[1] + flip;
+        p[6] = c; p[7] = f->uv[2] + flip;
+        p[8] = d; p[9] = f->uv[3] + flip;
+        o[f->at] = (uint32_t)p & 0xFFFFFF;
+        pp += 40;
+        if (pp > pend) return;
     }
-    addPrim(o + at, p);
-    pp += sizeof(*p);
 }
 
 #define MATW 3380   /* half the canvas */
@@ -309,23 +367,25 @@ static void side(int s, int a, int d, int y, SVECTOR *v) {
     v->vy = y;
 }
 
-static void line3(const SVECTOR *a, const SVECTOR *b, int wide, uint32_t top, uint32_t bot) {
+typedef struct { int16_t x, y; int z; } Pt;
+
+static void project(const SVECTOR *a, Pt *p) {
+    gte_ldv0(a); gte_rtps(); gte_stsxy(&p->x); gte_stsz(&p->z); SYNC;
+}
+
+static void line3(const Pt *a, const Pt *b, int wide, uint32_t top, uint32_t bot) {
     POLY_G4 *p = (POLY_G4 *)pp;
-    int za, zb, wa, wb, z;
-    int16_t s0[2], s1[2];
-    if (pp > pend) return;
-    SYNC; gte_ldv0(a); gte_rtps(); gte_stsxy(s0); gte_stsz(&za);
-    SYNC; gte_ldv0(b); gte_rtps(); gte_stsxy(s1); gte_stsz(&zb);
-    if (za < NEAR || zb < NEAR) return;
-    if ((s0[0] < 0 && s1[0] < 0) || (s0[0] >= W && s1[0] >= W)) return;
-    wa = wide * geom_h / za; wb = wide * geom_h / zb;
+    int wa, wb, z;
+    if (pp > pend || a->z < NEAR || b->z < NEAR) return;
+    if ((a->x < 0 && b->x < 0) || (a->x >= W && b->x >= W)) return;
+    wa = wide * geom_h / a->z; wb = wide * geom_h / b->z;
     if (wa < 1) wa = 1;
     if (wb < 1) wb = 1;
     setPolyG4(p);
     *(uint32_t *)&p->r0 = top | 0x38000000; *(uint32_t *)&p->r1 = top;
     *(uint32_t *)&p->r2 = bot; *(uint32_t *)&p->r3 = bot;
-    setXY4(p, s0[0], s0[1] - wa / 2, s1[0], s1[1] - wb / 2, s0[0], s0[1] - wa / 2 + wa, s1[0], s1[1] - wb / 2 + wb);
-    z = (za + zb) >> 5;
+    setXY4(p, a->x, a->y - wa / 2, b->x, b->y - wb / 2, a->x, a->y - wa / 2 + wa, b->x, b->y - wb / 2 + wb);
+    z = (a->z + b->z) >> 5;
     if (z > 1023) z = 1023;
     addPrim(o + z, p);
     pp += sizeof(*p);
@@ -353,78 +413,127 @@ void gfx_spark(int x, int y, int z, int size, int pal) {
     pp += sizeof(*p);
 }
 
-void gfx_ring(int phase, const int bulge[4][2], int flash) {
-    static const int16_t rope_y[3] = {480, 880, 1290};
-    static const uint32_t rope_c[3][2] = {{0x4040E0, 0x181860}, {0xE8E8F0, 0x606070}, {0xD06030, 0x501808}};
+static SVECTOR grid[9][9];
+
+static void build_arena(void) {
     SVECTOR v[4];
     int i, j, s, k;
-
-    world_matrix();
-    for (i = 0; i < 8; i++)
-        for (j = 0; j < 8; j++) {
-            int x = i * (MATW / 4) - MATW, z = MATW - j * (MATW / 4), n = MATW / 4;
-            setVector(&v[0], x, 0, z - n); setVector(&v[1], x + n, 0, z - n);
-            setVector(&v[2], x, 0, z); setVector(&v[3], x + n, 0, z);
-            wq(v, i * 32, 31, (7 - j) * 32, 31, tp_mat, cl_mat, 128, FRONT + 2, 0);
-        }
+    for (i = 0; i < 9; i++)
+        for (j = 0; j < 9; j++) setVector(&grid[j][i], i * (MATW / 4) - MATW, 0, j * (MATW / 4) - MATW);
     for (s = 0; s < 4; s++) {
-        int facing = s == 0 ? cam_pos[2] : s == 1 ? cam_pos[0] : s == 2 ? -cam_pos[2] : -cam_pos[0];
-        if (facing > MATW)   /* the apron, seen from outside */
-            for (i = 0; i < 4; i++) {
-                int a = MATW - i * (MATW / 2), n = MATW / 2;
-                side(s, a, MATW, 0, &v[0]); side(s, a - n, MATW, 0, &v[1]);
-                side(s, a, MATW, FLOOR, &v[2]); side(s, a - n, MATW, FLOOR, &v[3]);
-                wq(v, (i & 1) * 64, 63, 0, 47, tp_misc, cl_misc, 120, FRONT + 3, 0);
-            }
-        for (i = 0; i < 6; i++)   /* the floor */
+        group[s][0].first = nflat;
+        for (i = 0; i < 4; i++) {   /* the apron, seen from outside */
+            int a = MATW - i * (MATW / 2), n = MATW / 2;
+            side(s, a, MATW, 0, &v[0]); side(s, a - n, MATW, 0, &v[1]);
+            side(s, a, MATW, FLOOR, &v[2]); side(s, a - n, MATW, FLOOR, &v[3]);
+            flat(v, (i & 1) * 64, 63, 0, 47, tp_misc, cl_misc, 120, FRONT + 3, K_PLAIN);
+        }
+        group[s][0].n = nflat - group[s][0].first;
+        group[s][1].first = nflat;
+        for (i = 0; i < 6; i++)   /* the floor; its corners belong to two of the sides */
             for (j = 0; j < 2; j++) {
                 int a = -WALL + i * 2000, d0 = j ? 4700 : MATW, d1 = j ? WALL : 4700;
+                if (s & 1 && (i == 0 || i == 5)) continue;
                 side(s, a, d1, FLOOR, &v[0]); side(s, a + 2000, d1, FLOOR, &v[1]);
                 side(s, a, d0, FLOOR, &v[2]); side(s, a + 2000, d0, FLOOR, &v[3]);
-                wq(v, (i & 1) * 64, 63, 80 + j * 32, 31, tp_misc, cl_misc, 96, FRONT + 8, 0);
+                flat(v, (i & 1) * 64, 63, 80 + j * 32, 31, tp_misc, cl_misc, 96, FRONT + 8, K_PLAIN);
             }
-        if (facing > WALL - 300) continue;   /* the camera is among these */
+        group[s][1].n = nflat - group[s][1].first;
+        group[s][2].first = nflat;
         for (i = 0; i < 8; i++) {
             int a = -WALL + i * 1500;
             side(s, a, WALL, 40, &v[0]); side(s, a + 1500, WALL, 40, &v[1]);
             side(s, a, WALL, FLOOR, &v[2]); side(s, a + 1500, WALL, FLOOR, &v[3]);
-            wq(v, (i & 1) * 64, 63, 48, 31, tp_misc, cl_misc, 128, FRONT + 9, 0);
+            flat(v, (i & 1) * 64, 63, 48, 31, tp_misc, cl_misc, 128, FRONT + 9, K_PLAIN);
         }
-        for (k = 0; k < 3; k++) {   /* three rows of people, each higher and further back */
-            int d = 6700 + k * 1150, y = 700 + k * 880, w2 = 2700;
+        for (k = 0; k < 3; k++) {   /* three rows of people, each higher and further back, cut off where the next hides them */
+            int d = 6700 + k * 1150, y = 700 + k * 880, w2 = 2700, cut = k ? 1080 : 960;
             for (i = 0; i < 6; i++) {
                 int a = -8100 + i * w2 + (k == 1 ? 500 : 0), band = (k + i + s) & 1;
                 side(s, a, d, y, &v[0]); side(s, a + w2, d, y, &v[1]);
-                side(s, a, d, y - 1500, &v[2]); side(s, a + w2, d, y - 1500, &v[3]);
-                wq(v, ((i + k) & 1) * 128, 127, band * 64 + (((phase + i + k * 2) & 1) ? 128 : 0), 63, tp_crowd, cl_crowd,
-                   (flash ? 150 : 118) - k * 16, FRONT + 100 + (k << 6), 0);
+                side(s, a, d, y - cut, &v[2]); side(s, a + w2, d, y - cut, &v[3]);
+                flat(v, ((i + k) & 1) * 128, 127, band * 64, cut * 63 / 1500, tp_crowd, cl_crowd, 118 - k * 16, FRONT + 100 + (k << 6),
+                     i & 1 ? K_CROWD1 : K_CROWD0);
             }
         }
         for (i = 0; i < 4; i++) {   /* drapes and the rig above */
             int a = -9600 + i * 4800;
             side(s, a, 9600, 6200, &v[0]); side(s, a + 4800, 9600, 6200, &v[1]);
-            side(s, a, 9600, 1200, &v[2]); side(s, a + 4800, 9600, 1200, &v[3]);
-            wq(v, 0, 127, 176, 79, tp_misc, cl_misc, 128, OTN - 2, 0);
+            side(s, a, 9600, 2000, &v[2]); side(s, a + 4800, 9600, 2000, &v[3]);
+            flat(v, 0, 127, 176, 66, tp_misc, cl_misc, 128, OTN - 2, K_PLAIN);
         }
+        group[s][2].n = nflat - group[s][2].first;
+    }
+}
+
+static void draw_mat(void) {
+    uint32_t xy[9][9 + 3], z[9][9 + 3];
+    int i, j;
+    for (j = 0; j < 9; j++)
+        for (i = 0; i < 9; i += 3) {
+            gte_ldv3c(&grid[j][i]);
+            gte_rtpt();
+            gte_stsxy3c(&xy[j][i]);
+            gte_stsz3c(&z[j][i]);
+        }
+    for (j = 0; j < 8; j++)
+        for (i = 0; i < 8; i++) {
+            uint32_t *p = (uint32_t *)pp, a = xy[j][i], b = xy[j][i + 1], c = xy[j + 1][i], d = xy[j + 1][i + 1], uv = j << 13 | i << 5;
+            if (z[j][i] < NEAR || z[j][i + 1] < NEAR || z[j + 1][i] < NEAR || z[j + 1][i + 1] < NEAR) continue;
+            if (a & b & c & d & 0x80008000) continue;
+            if ((int16_t)a >= W && (int16_t)b >= W && (int16_t)c >= W && (int16_t)d >= W) continue;
+            if ((int)a >> 16 >= H && (int)b >> 16 >= H && (int)c >> 16 >= H && (int)d >> 16 >= H) continue;
+            p[0] = 9u << 24 | (o[FRONT + 2] & 0xFFFFFF);
+            p[1] = 0x2C808080;
+            p[2] = a; p[3] = uv | (uint32_t)cl_mat << 16;
+            p[4] = b; p[5] = (uv + 31) | (uint32_t)tp_mat << 16;
+            p[6] = c; p[7] = uv + (31 << 8);
+            p[8] = d; p[9] = uv + (31 << 8) + 31;
+            o[FRONT + 2] = (uint32_t)p & 0xFFFFFF;
+            pp += 40;
+        }
+}
+
+void gfx_ring(int phase, const int bulge[4][2], int flash) {
+    static const int16_t rope_y[3] = {480, 880, 1290};
+    static const uint32_t rope_c[3][2] = {{0x4040E0, 0x181860}, {0xE8E8F0, 0x606070}, {0xD06030, 0x501808}};
+    int i, s, k;
+
+    SYNC; world_matrix();
+    draw_mat();
+    for (s = 0; s < 4; s++) {
+        int facing = s == 0 ? cam_pos[2] : s == 1 ? cam_pos[0] : s == 2 ? -cam_pos[2] : -cam_pos[0];
+        /* a side wholly behind the camera's back needs no looking at */
+        int ahead = s == 0 ? view.m[2][2] : s == 1 ? view.m[2][0] : s == 2 ? -view.m[2][2] : -view.m[2][0];
+        if (facing > MATW) draw_flats(group[s][0].first, group[s][0].n, 0, 0);
+        draw_flats(group[s][1].first, group[s][1].n, 0, 0);
+        if (ahead < -2600 || facing > WALL - 300) continue;
+        draw_flats(group[s][2].first, group[s][2].n, phase, flash ? 0x202020 : 0);
         for (i = 0; i < 5; i++) {
-            side(s, -6400 + i * 3200, 9300, 5250, &v[0]);
-            gfx_spark(v[0].vx, v[0].vy, v[0].vz, 620, (i + s) & 1 ? PAL_LAMP : PAL_BLUELAMP);
+            SVECTOR v;
+            side(s, -6400 + i * 3200, 9300, 5250, &v);
+            gfx_spark(v.vx, v.vy, v.vz, 460, (i + s) & 1 ? PAL_LAMP : PAL_BLUELAMP);
         }
     }
     for (s = 0; s < 4; s++) {
         int amt = bulge[s][0], at = bulge[s][1];
         for (k = 0; k < 3; k++) {
-            SVECTOR a, b;
+            SVECTOR b;
+            Pt a, c;
             int am = amt * (k == 0 ? 2 : 4) >> 2;
-            side(s, -ROPE, ROPE, rope_y[k], &a);
+            side(s, -ROPE, ROPE, rope_y[k], &b);
+            project(&b, &a);
             for (i = 1; i <= 6; i++) {
-                int x = -ROPE + i * (ROPE / 3), d = x - at, f;
-                d = d < 0 ? -d : d;
-                f = 4096 - d * 4096 / (ROPE + (at < 0 ? -at : at));
-                if (i == 6 || f < 0) f = 0;
+                int x = -ROPE + i * (ROPE / 3), d = x - at, f = 0;
+                if (am && i < 6) {
+                    d = d < 0 ? -d : d;
+                    f = 4096 - d * 4096 / (ROPE + (at < 0 ? -at : at));
+                    if (f < 0) f = 0;
+                }
                 side(s, x, ROPE + (am * f >> 12), rope_y[k] - (((i * (6 - i)) * 5)), &b);
-                line3(&a, &b, 44, rope_c[k][0], rope_c[k][1]);
-                a = b;
+                project(&b, &c);
+                line3(&a, &c, 44, rope_c[k][0], rope_c[k][1]);
+                a = c;
             }
         }
         {   /* the post, with a pad at each rope */

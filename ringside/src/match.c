@@ -55,7 +55,7 @@ static void heat(Man *m, int by) {
 
 static void hurt(Man *m, int by) {
     Man *o = other(m);
-    if (o->special) by = by * 5 / 4;
+    by = o->special ? by : by * 4 / 5;
     m->hurt = clamp(m->hurt + by, 0, 1000);
     heat(o, by * 3 / 2);
     if (!m->special) m->heat = clamp(m->heat - by / 3, 0, 1000);
@@ -448,7 +448,7 @@ static void do_hold(void) {
         return;
     case P_PIN:
         hold.esc += power * 100;
-        if (count < 3 && hold.esc > 300 + v->hurt * 2 + (v->hurt > 700 ? (v->hurt - 700) * 5 : 0) && (count || hold.t > 26)) {
+        if (count < 3 && hold.esc > 400 + v->hurt * 9 / 4 + (v->hurt > 750 ? (v->hurt - 750) * 5 : 0) && (count || hold.t > 26)) {
             if (count == 2) { tell("SO CLOSE!", 60); snd_play(S_POP, 0x3FFF, 4096); excite = 100; heat(v, 160); } else snd_play(S_OOH, 0x2800, 4096);
             ref_task = 3; count = 0;
             let_go(P_KICKOUT);
@@ -484,6 +484,7 @@ static void step_man(Man *m) {
     if (m->lock & 0xFF) m->lock--;
     if (m->comboat) m->comboat--;
     if (m->special && !--m->special) m->heat = 300;
+    if (m->hurt && phase == PH_FIGHT && clock_t % 50 == i) m->hurt--;   /* he gets his breath back, slowly */
     if (m->st == ST_PAIR) return;
     m->t++;
     s = &singles[m->an];
@@ -671,8 +672,9 @@ static void camera(int dt) {
     int mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2, dx = b[0] - a[0], dz = b[2] - a[2], sep = isq(dx * dx + dz * dz);
     int want_d = 3750 + sep * 3 / 4, want_y = 880, line = iatan2(dx, dz), off, high = (a[1] > b[1] ? a[1] : b[1]), e, sh, y, h = 262;
     int big = hold.on && (hold.i == P_FIN_B || hold.i == P_FIN_S), k = dt * 4096 / (dt + 14);
-    if (hold.on && hold.i != P_WHIP) want_d = big ? 3300 : 3650;
-    if (high < 420) { want_y = 560; }
+    if (hold.on && hold.i != P_WHIP) want_d = (big ? 3300 : 3650) + (high > 1150 ? 700 : 0);
+    if (high < 420) want_y = 560;
+    if (high > 1150) want_y = 1180;   /* room for a man held overhead */
     if (phase == PH_INTRO && phase_t < 296) {
         const Man *m = phase_t < 165 ? &man[0] : &man[1];
         mx = m->x; mz = m->z; want_d = 3300; want_y = 1050; sep = 0;
@@ -705,6 +707,13 @@ static void hud(void) {
     static const uint32_t good = 0x30C040, mid = 0x20B0D0, bad = 0x2030D0;
     int i;
     char s[8];
+#ifdef STATS
+    {
+        char q[16];
+        num2(q, gfx_cpu / 100); num2(q + 2, gfx_cpu); q[4] = ' '; num2(q + 5, gfx_gpu / 100); num2(q + 7, gfx_gpu); q[9] = 0;
+        gfx_text(-160, 120, q, PAL_RED);
+    }
+#endif
     if (count_t && count) gfx_big(160, 96, count - 1, 60 + (count_t > 40 ? (count_t - 40) * 7 : 0), count == 3 ? PAL_RED : PAL_GOLD);
     if (note_t) gfx_text(-160, 56, note, PAL_GOLD);
     if (phase == PH_END && phase_t > 70) {
