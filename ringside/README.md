@@ -48,7 +48,7 @@ A wrestler is data: a model, a texture, and a row in `match.c`'s `style` table t
 
 ## Wrestler models in Blender
 
-`models/wrestlers.py` builds three original wrestlers out of flat triangles (under 500 each), with no textures, on the game's own
+`models/wrestlers.py` builds three original wrestlers out of flat triangles (under 700 each), with no textures, on the game's own
 skeleton; `models/blend.py` puts them into Blender with an armature and renders them. They are not in the game yet.
 
     pip install bpy
