@@ -8,7 +8,9 @@ import arena
 import moves
 import skins
 import sound
-from rig import body_mesh, OFFSET, PARENT
+from rig import B, body_mesh, OFFSET, PARENT
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "models"))
+import wrestlers
 
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -49,7 +51,7 @@ def page8(im, key=None):
 
 
 # --- textures
-for name, im, key in (("tex_buck", skins.small(skins.buck()), None), ("tex_silas", skins.small(skins.silas()), None),
+for name, im, key in (("tex_buck", skins.small(skins.buck()), None), 
                       ("tex_ref", skins.small(skins.referee()), None), ("tex_mat", arena.mat(), None),
                       ("tex_crowd", arena.crowd(), (255, 0, 255)), ("tex_misc", arena.misc(), None)):
     t, p = page8(im, key)
@@ -79,7 +81,47 @@ h.append("extern const Model models[3];")
 c.append("const Bone bones[13] = {%s};" % ",".join("{%d,{%s}}" % (max(PARENT[b], 0), ",".join(str(int(v * SCALE)) for v in OFFSET[b])) for b in range(13)))
 h.append("extern const Bone bones[13];")
 rows = []
-for name, mesh in (("buck", body_mesh(1.03, "mohawk")), ("silas", body_mesh(1.0, "slick")), ("ref", body_mesh(.86))):
+
+
+def flat_model(name, m):
+    """flat triangles, bone by bone; the corners they share are kept once"""
+    vs, tris, first, tfirst = [], b"", [], []
+    for b in range(13):
+        first.append(len(vs))
+        tfirst.append(len(tris) // 20)
+        new = {}
+        for (i, j, k), col, up in zip(m.q, m.col, m.up):
+            if B[m.bone[i]] != b:
+                continue
+            assert m.bone[i] == m.bone[j] == m.bone[k]
+            n = np.cross(m.v[j] - m.v[i], m.v[k] - m.v[i])
+            n = n / np.linalg.norm(n)
+            idx = []
+            for x in (i, k, j):   # clockwise from outside
+                p = tuple(int(round(v * SCALE)) for v in m.v[x] - ORG[b])
+                if p not in new:
+                    new[p] = len(vs)
+                    vs.append(p)
+                idx.append(new[p] * 4)
+            tris += np.array(idx + [up], "<u2").tobytes() + np.array([int(round(v * 4095)) for v in n] + [0], "<i2").tobytes() + bytes(col) + b"\x20"
+        while len(vs) % 3:
+            vs.append(vs[-1])
+    first.append(len(vs))
+    tfirst.append(len(tris) // 20)
+    assert len(vs) <= 520
+    blob("vtx_" + name, np.array([v + (0,) for v in vs], "<i2").tobytes())
+    blob("tri_" + name, tris)
+    print("model", name, len(vs), "vertices", tfirst[-1], "flat triangles")
+    return "{(const SVECTOR*)vtx_%s,0,0,(const Tri*)tri_%s,0,{%s},{%s}}" % (name, name, ",".join(map(str, first)), ",".join(map(str, tfirst)))
+
+
+ORG = [np.zeros(3)]
+for b in range(1, 13):
+    ORG.append(ORG[PARENT[b]] + np.array(OFFSET[b], float))
+for name, mesh in (("buck", body_mesh(1.03, "mohawk")), ("vale", wrestlers.regent), ("ref", body_mesh(.86))):
+    if callable(mesh):
+        rows.append(flat_model(name, wrestlers.make(mesh)[1]))
+        continue
     N = mesh.normals()
     order, first, new = [], [], {}
     for b in range(13):
@@ -104,7 +146,7 @@ for name, mesh in (("buck", body_mesh(1.03, "mohawk")), ("silas", body_mesh(1.0,
         q += np.array([new[i] * 4 for i in idx], "<u2").tobytes()
         q += bytes(int(min(max(round(x), 0), 255)) for p in uv for x in p)
     blob("quad_" + name, bytes(q))
-    rows.append("{(const SVECTOR*)vtx_%s,(const SVECTOR*)nrm_%s,(const Quad*)quad_%s,%d,{%s}}" % (name, name, name, len(mesh.quads), ",".join(map(str, first))))
+    rows.append("{(const SVECTOR*)vtx_%s,(const SVECTOR*)nrm_%s,(const Quad*)quad_%s,0,%d,{%s},{0}}" % (name, name, name, len(mesh.quads), ",".join(map(str, first))))
     print("model", name, len(order), "vertices", len(mesh.quads), "quads")
 c.append("const Model models[3] = {%s};" % ",\n ".join(rows))
 

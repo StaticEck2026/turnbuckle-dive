@@ -61,7 +61,7 @@ def crowd():
     rng = np.random.default_rng(21)
     skins = [(226, 178, 146), (200, 146, 110), (150, 100, 70), (104, 68, 48), (236, 196, 168)]
     shirts = [(176, 44, 40), (40, 62, 140), (60, 60, 66), (222, 222, 226), (210, 160, 50), (44, 110, 70), (110, 50, 120), (96, 74, 54), (30, 30, 36)]
-    signs = ["KNOX!", "BUCK", "HAMMER", "SHOW", "TIMBER", "3:16PM", "HI MUM", "NO. 1"]
+    signs = ["VALE!", "BUCK", "HAMMER", "SHOW", "TIMBER", "3:16PM", "HI MUM", "NO. 1"]
     signs[5] = "OUCH"
     for band in range(4):
         people = []

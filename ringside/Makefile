@@ -14,7 +14,7 @@ LIBS = $(foreach l,psxgpu psxgte psxspu psxetc psxapi c,$(LIB)/release/lib$(l)_e
 
 all: $(B)/disc/ringside.cue
 
-$(B)/gen/data.h: $(wildcard tools/*.py)
+$(B)/gen/data.h: $(wildcard tools/*.py) models/wrestlers.py
 	python3 tools/bake.py $(B)/gen
 $(B)/gen/data.c $(B)/gen/blobs.S: $(B)/gen/data.h ;
 

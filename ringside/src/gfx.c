@@ -29,6 +29,7 @@ int cam_pos[3], gfx_cpu, gfx_gpu, gfx_prims;
 static uint16_t tp_body[3], cl_body[3], tp_mat, cl_mat, tp_crowd, cl_crowd, tp_misc, cl_misc, tp_hud[3], cl_hud[8];
 
 static const MATRIX light_dir = {{{1800, 3000, 2100}, {-2600, 1200, -2900}, {0, 4096, 0}}, {0, 0, 0}};
+static const MATRIX light_flat = {{{2750, 620, 400}, {2680, 650, 420}, {2540, 800, 480}}, {0, 0, 0}};   /* a colour is drawn as it is, a texture at up to twice */
 static const MATRIX light_col = {{{1500, 420, 260}, {1460, 440, 280}, {1380, 560, 330}}, {0, 0, 0}};
 
 int isq(uint32_t v) {
@@ -80,7 +81,6 @@ void gfx_init(void) {
         setRGB0(&draw[i], 6, 6, 12);
     }
     tex8(tex_buck, tex_buck_pal, 320, 64, 0, &tp_body[0], &cl_body[0]);
-    tex8(tex_silas, tex_silas_pal, 384, 64, 1, &tp_body[1], &cl_body[1]);
     tex8(tex_ref, tex_ref_pal, 448, 64, 2, &tp_body[2], &cl_body[2]);
     tex8(tex_mat, tex_mat_pal, 512, 128, 3, &tp_mat, &cl_mat);
     tex8(tex_crowd, tex_crowd_pal, 640, 128, 4, &tp_crowd, &cl_crowd);
@@ -197,6 +197,33 @@ static void shadow(int x, int y, int z, int r) {
     pp += sizeof(*p);
 }
 
+/* one bone's flat triangles: those that face us are lit, once each, and drawn in the console's cheapest way */
+static int flat_tris(const Tri *t, const Tri *e) {
+    for (; t < e; t++) {
+        uint32_t *p = (uint32_t *)pp;
+        uint32_t a = *(uint32_t *)((uint8_t *)sxy + t->i[0]), b = *(uint32_t *)((uint8_t *)sxy + t->i[1]), c = *(uint32_t *)((uint8_t *)sxy + t->i[2]);
+        int area, z;
+        gte_ldsxy3(a, b, c);
+        gte_nclip();
+        gte_stopz(&area);
+        if (area <= 0) continue;
+        z = (int)((*(uint32_t *)((uint8_t *)szs + t->i[0]) + *(uint32_t *)((uint8_t *)szs + t->i[1]) + *(uint32_t *)((uint8_t *)szs + t->i[2])) * 21 >> 10) - t->up;
+        if (z < 12) continue;
+        if (z > 1023) z = 1023;
+        SYNC; gte_ldrgb(&t->rgb);
+        gte_ldv0((const SVECTOR *)t->n);
+        gte_nccs();
+        gte_strgb(&p[1]);
+        p[2] = a; p[3] = b; p[4] = c;
+        SYNC;
+        p[0] = 4u << 24 | (o[z] & 0xFFFFFF);
+        o[z] = (uint32_t)p & 0xFFFFFF;
+        pp += 20;
+        if (pp > pend) return 0;
+    }
+    return 1;
+}
+
 void gfx_body(int model, const Pose *ps) {
     const Model *m = &models[model];
     /* the matrices live in the scratchpad, which is as fast as a register's neighbour */
@@ -230,8 +257,9 @@ void gfx_body(int model, const Pose *ps) {
         }
         shadow(pos[b][0], pos[b][1], pos[b][2], b <= 1 ? 300 : 170);
     }
-    SYNC; gte_SetColorMatrix(&light_col);
-    gte_SetBackColor(60, 60, 68);
+    SYNC; gte_SetColorMatrix(m->t ? &light_flat : &light_col);
+    if (m->t) gte_SetBackColor(122, 122, 134);
+    else gte_SetBackColor(60, 60, 68);
     {
         CVECTOR code = {0, 0, 0, 0x3C};
         SYNC; gte_ldrgb(&code);   /* NCT copies the code into each colour: a shaded, textured four-pointed polygon */
@@ -249,10 +277,12 @@ void gfx_body(int model, const Pose *ps) {
             gte_rtpt();
             gte_stsxy3c(&sxy[i]);
             gte_stsz3c(&szs[i]);
+            if (m->t) continue;
             SYNC; gte_ldv3c(&m->n[i]);
             gte_nct();
             gte_strgb3(&rgbs[i], &rgbs[i + 1], &rgbs[i + 2]);
         }
+        if (m->t && !flat_tris(m->t + m->tfirst[b], m->t + m->tfirst[b + 1])) return;
     }
     for (; q < qe; q++) {
         uint32_t *p = (uint32_t *)pp;

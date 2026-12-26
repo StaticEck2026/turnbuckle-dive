@@ -18,20 +18,21 @@ BOX = ((.8, 1), (1, -1), (-1, -1), (-.8, 1))
 
 class Mesh:
     def __init__(self):
-        self.v, self.bone, self.q, self.col = [], [], [], []
+        self.v, self.bone, self.q, self.col, self.up = [], [], [], [], []   # up: laid on another face, so drawn after it
 
     def vert(self, b, p):
         self.v.append(np.array(p, float))
         self.bone.append(b)
         return len(self.v) - 1
 
-    def tri(self, a, b, c, col, out):
+    def tri(self, a, b, c, col, out, up=0):
         p, q, r = (self.v[i] for i in (a, b, c))
         n = np.cross(q - p, r - p)
         if np.linalg.norm(n) < 1:
             return
         self.q.append((a, b, c) if n @ np.array(out, float) > 0 else (a, c, b))
         self.col.append(tuple(col))
+        self.up.append(up)
 
     def block(self, bone, at, side, shape, rings, paint, top=True, end=True):
         """rings: (y, half width, front, back, x, z), down the block. paint(ring, face) gives the colour"""
@@ -54,11 +55,11 @@ class Mesh:
             for k in range(1, n - 1) if on else ():
                 self.tri(r[0], r[k], r[k + 1], paint(j, -1 if y > 0 else -2), (0, y, 0))
 
-    def flat(self, bone, pts, col, out):
+    def flat(self, bone, pts, col, out, up=0):
         """a plane shape on its own"""
         i = [self.vert(bone, p) for p in pts]
         for k in range(1, len(i) - 1):
-            self.tri(i[0], i[k], i[k + 1], col, out)
+            self.tri(i[0], i[k], i[k + 1], col, out, up)
 
 
 def build(o):
@@ -90,7 +91,7 @@ def build(o):
         m.block("shin" + S, HIP, s, LIMB, k([(-94, 18, 22, 16, 0, 0), (-123, 18, 21, 17, 0, 0), (-128, 16, 16, 16, 0, 0), (-150, 19, 16, 23, 0, -1), (-219, 12, 13, 13, 0, 0)], L), P("shin"), True, False)
         if o.get("lace"):   # laces: slivers down the front
             for y, z in ((-146, 17.5), (-163, 16.8), (-180, 16), (-197, 15.2)):
-                m.flat("shin" + S, [(s * (HIP[0] + x * L), HIP[1] + v, z * L) for x, v in ((-6, y + 3), (9, y + 1), (9, y - 3), (-6, y - 1))], o["lace"], (0, 0, 1))
+                m.flat("shin" + S, [(s * (HIP[0] + x * L), HIP[1] + v, z * L) for x, v in ((-6, y + 3), (9, y + 1), (9, y - 3), (-6, y - 1))], o["lace"], (0, 0, 1), 4)
         # the boot's foot: a wedge with a square toe and a flat sole
         g = lambda x, y, z: (s * (HIP[0] + x * L), HIP[1] - 218 + y, z * L)
         F = [m.vert("foot" + S, g(*p)) for p in ((-11, 6, 11), (11, 6, 11), (13, 4, -15), (-12, 4, -15), (-13, -24, 44), (17, -24, 42), (13, -24, -18), (-12, -24, -18), (-10, -11, 43), (13, -11, 41))]
@@ -125,7 +126,7 @@ def flesh(n, j, k, skin):
 
 def marks(m, o, W):
     """slivers of shade laid on the big planes: the breastbone, the stomach, the back, the brow and the mouth"""
-    F = lambda b, p, c, z: m.flat(b, p, c, (0, 0, z))
+    F = lambda b, p, c, z: m.flat(b, p, c, (0, 0, z), 5)
     c = o.get("bare")
     if c:
         d, y = tone(c, .62), [(131, 17), (112, 28.6), (93, 29.4), (85, 19.4), (60, 17.7), (36, 17)]
@@ -188,14 +189,14 @@ def comet():
     def extra(m, W):
         y = lambda v: HEAD + v
         for s in (1, -1):
-            m.flat("head", ((s * 3, y(49), 29), (s * 21, y(61), 20), (s * 19, y(47), 21)), gold, (s * .3, 0, 1))      # the mask's eyes
+            m.flat("head", ((s * 3, y(49), 29), (s * 21, y(61), 20), (s * 19, y(47), 21)), gold, (s * .3, 0, 1), 5)      # the mask's eyes
             r = [((0, y(72), 23), (0, y(94), 25)), ((0, y(88), 6), (0, y(116), 0)), ((0, y(82), -20), (0, y(106), -36)), ((0, y(60), -28), (0, y(66), -44))]
             for i, c in enumerate((gold, red, gold)):
                 m.flat("head", (r[i][0], r[i + 1][0], r[i + 1][1], r[i][1]), c, (s, 0, 0))
         z = lambda y: np.interp(y, (34, 60, 85, 93, 112), (17, 18.5, 20.5, 32.5, 32.5)) * W + 3
         for a, b, c in (((30, 116), (34, 97), (12, 100)), ((40, 106), (18, 92), (17, 112))):      # a comet: a star of two triangles
-            m.flat("chest", [(x * W, y, z(y) + 2) for x, y in (a, b, c)], white, (0, 0, 1))
-        m.flat("chest", [(x * W, y, z(y)) for x, y in ((18, 108), (30, 96), (12, 88), (4, 92))], gold, (0, 0, 1))
+            m.flat("chest", [(x * W, y, z(y) + 2) for x, y in (a, b, c)], white, (0, 0, 1), 6)
+        m.flat("chest", [(x * W, y, z(y)) for x, y in ((18, 108), (30, 96), (12, 88), (4, 92))], gold, (0, 0, 1), 5)
         m.flat("chest", [(x * W, y, z(y)) for x, y in ((14, 88), (2, 90), (-22, 42))], gold, (0, 0, 1))
     return dict(name="comet", title="KID COMET", wide=.98, arm=1.0, leg=1.0, paint=paint, extra=extra, nose=False, lace=red,
                 skull=[(96, 10, 8, 12, 0, -4), (76, 28, 26, 29, 0, -3), (44, 27, 30, 27, 0, -3), (13, 17, 25, 11, 0, 0)])

@@ -4,7 +4,9 @@
 #include <psxgte.h>
 
 typedef struct { uint16_t i[4]; uint16_t uv[4]; } Quad;             /* i: vertex number * 4; strip order */
-typedef struct { const SVECTOR *v, *n; const Quad *q; int nq; int16_t first[14]; } Model;
+typedef struct { uint16_t i[3], up; int16_t n[3], pad; uint32_t rgb; } Tri;   /* flat; i as above; up: steps nearer in the drawing order */
+/* a model is textured quads (q, with a normal to each vertex) or flat triangles (t, those of bone b from tfirst[b]) */
+typedef struct { const SVECTOR *v, *n; const Quad *q; const Tri *t; int nq; int16_t first[14], tfirst[14]; } Model;
 typedef struct { int parent; int16_t off[3]; } Bone;
 typedef struct { uint32_t at; uint16_t end; uint8_t loop; uint8_t from; int16_t p0[2]; int16_t yaw0; int16_t p1[2]; int16_t yaw1; } Track;
 typedef struct { Track t; uint16_t ev, nev; } Single;

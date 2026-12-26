@@ -15,15 +15,15 @@ Sony logo on it). Open `ringside.cue`.
 | Cross | tap: quick blow, hold: heavy blow, with Down: kick to the gut | strike or second throw | tap: stomp, hold: drop |
 | Circle | grapple; from behind: bridge suplex; as he runs in: throw him | throw (with Up, Down, Left/Right, or none) | tap: pin, hold: submission |
 | Triangle | run | whip into the ropes | pick him up |
-| Square | taunt; **finisher** when SPECIAL shows | **finisher** when SPECIAL shows | taunt; Silas: the Encore Elbow |
+| Square | taunt; **finisher** when SPECIAL shows | **finisher** when SPECIAL shows | taunt; Vale: the Encore Elbow |
 | L1 | block a blow (well timed: he is left open) | | |
 | R1 | | when he holds or lifts you: reverse it | |
 
 Running: Cross to strike, Circle for the other running attack. Down, groggy, pinned or held: press buttons fast to get
-out. Orange bar: momentum. Full, it gives SPECIAL for 15 seconds. Select changes who you play: Buck, Silas, or
-neither, to watch. Start on the second pad joins as the other man. Start after a match: rematch.
+out. Orange bar: momentum. Full, it gives SPECIAL for 15 seconds. You start as Vale; Select changes that to
+neither, to watch, and then to Buck. Start on the second pad joins as the other man. Start after a match: rematch.
 
-| | Buck Holloran, the brawler | Silas Knox, the showman |
+| | Buck Holloran, the brawler | Adrian Vale, the Regent |
 | --- | --- | --- |
 | Throws: none / Up / Down / side | Vertical Suplex / Hammer Backbreaker / Foundation Piledriver / Body Slam | Body Slam / Curtain Drop DDT / Spotlight Suplex / Stage Left Leg Sweep |
 | Cross in a hold: none / direction | Short Right Hands / Spinebuster | Vertical Suplex / Centre Stage Drop |
@@ -44,12 +44,14 @@ frame costs, in lines of the picture: 263 make one retrace.
 - `tools/sound.py`: the sounds and their ADPCM. `bake.py`: all of it as data for the PS1. `disc.py`: the disc.
 - `src/gfx.c`: drawing. `match.c`: the match. `ai.c`: the opponent, who plays by pressing the same buttons.
 
-A wrestler is data: a model, a texture, and a row in `match.c`'s `style` table that names his moves.
+A wrestler is data: a model (with a texture, or of flat coloured triangles), and a row in `match.c`'s `style` table that names his moves.
 
 ## Wrestler models in Blender
 
 `models/wrestlers.py` builds three original wrestlers out of flat triangles (under 700 each), with no textures, on the game's own
-skeleton; `models/blend.py` puts them into Blender with an armature and renders them. They are not in the game yet.
+skeleton; `models/blend.py` puts them into Blender with an armature and renders them. Adrian Vale
+(`regent`) is in the game: `bake.py` takes him straight from there, 664 triangles, each lit once and drawn in one colour.
+Moose Garrity and Kid Comet are not in it yet. `see.py` and `preview.py` still draw the moves on the older bodies.
 
     pip install bpy
     python3 ringside/models/blend.py OUTDIR moose comet regent

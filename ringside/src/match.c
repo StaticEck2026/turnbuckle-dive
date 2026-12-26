@@ -9,14 +9,14 @@
 
 Man man[3];
 Hold hold;
-int phase, phase_t, count, clock_t, winner, how, you, pad2;
+int phase, phase_t, count, clock_t, winner, how, you = 1, pad2;
 static int count_t, ref_task, excite, shake, title_t, note_t, seed = 1234567;
 static const char *title, *note;
 static struct { int x, y, z, t, pal; } spark[6];
 static int bulge[4][2], bulge_v[4];
 static int cyaw = 0, cx, cz, cd = 5200, cy = 1000, ch = 260;
 
-static const char *const NAME[2] = {"BUCK HOLLORAN", "SILAS KNOX"};
+static const char *const NAME[2] = {"BUCK HOLLORAN", "ADRIAN VALE"};
 
 /* each wrestler's own repertoire */
 typedef struct {
@@ -49,7 +49,7 @@ static void heat(Man *m, int by) {
         m->special = 900;
         excite = 100;
         snd_play(S_POP, 0x3000, 4096);
-        tell(m->id ? "KNOX IS ON FIRE!" : "HOLLORAN IS ON FIRE!", 100);
+        tell(m->id ? "VALE IS ON FIRE!" : "HOLLORAN IS ON FIRE!", 100);
     }
 }
 
@@ -725,7 +725,7 @@ static void hud(void) {
     }
     if (phase == PH_INTRO && phase_t < 296) {
         gfx_text(-160, 190, NAME[phase_t >= 165], phase_t < 165 ? PAL_GOLD : PAL_BLUE);
-        gfx_text(-160, 206, phase_t < 165 ? "THE WRECKING CREW, BUTTE MT" : "THE MAIN EVENT, LAS VEGAS NV", PAL_WHITE);
+        gfx_text(-160, 206, phase_t < 165 ? "THE WRECKING CREW, BUTTE MT" : "THE REGENT, BATH ENGLAND", PAL_WHITE);
         gfx_bar(40, 186, 240, 38, 0x401808, 0x401808, 1);
         return;
     }
@@ -734,7 +734,7 @@ static void hud(void) {
         const Man *m = &man[i];
         int x = i ? 200 : 16, w = (1000 - m->hurt) * 100 / 1000, h = m->special ? 100 : m->heat / 10;
         uint32_t c = m->hurt < 450 ? good : m->hurt < 750 ? mid : bad;
-        gfx_text(x - 1, 9, NAME[i], (you == i || (i == 1 && pad2)) ? PAL_GOLD : PAL_WHITE);
+        gfx_text(x - 1, 9, NAME[i], (you == i || (you < 2 && pad2)) ? PAL_GOLD : PAL_WHITE);
         gfx_bar(i ? x + 102 - w : x + 2, 26, w, 5, c, c, 0);
         c = m->special && phase_t & 8 ? 0x60F0FF : 0x1090F0;
         gfx_bar(i ? x + 102 - h : x + 2, 33, h, 3, c, c, 0);
