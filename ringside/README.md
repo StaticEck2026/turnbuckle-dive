@@ -45,3 +45,11 @@ frame costs, in lines of the picture: 263 make one retrace.
 - `src/gfx.c`: drawing. `match.c`: the match. `ai.c`: the opponent, who plays by pressing the same buttons.
 
 A wrestler is data: a model, a texture, and a row in `match.c`'s `style` table that names his moves.
+
+## Wrestler models in Blender
+
+`models/wrestlers.py` builds three original wrestlers out of flat-coloured polygons, with no textures, on the game's own
+skeleton; `models/blend.py` puts them into Blender with an armature and renders them. They are not in the game yet.
+
+    pip install bpy
+    python3 ringside/models/blend.py OUTDIR moose comet regent
