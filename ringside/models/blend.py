@@ -28,23 +28,22 @@ def rest():
 
 
 def low(o, m):
-    """every face is flat and has one colour, by a material for each colour"""
+    """every triangle flat and of one colour; one material shows them all"""
     me = bpy.data.meshes.new(o["name"] + "_ps1")
     me.from_pydata([bv(p) for p in m.v], [], [q for q in m.q])
-    cols = sorted(set(m.col))
-    for c in cols:
-        a = bpy.data.materials.new("%s_%02x%02x%02x" % (o["name"], *c))
-        lin = [((v / 255 + .055) / 1.055) ** 2.4 if v > 10 else v / 255 / 12.92 for v in c]
-        a.diffuse_color = (*lin, 1)
-        a.use_nodes = True
-        n = a.node_tree.nodes
-        n.clear()
-        d, t = n.new("ShaderNodeBsdfDiffuse"), n.new("ShaderNodeOutputMaterial")
-        d.inputs[0].default_value = (*lin, 1)
-        a.node_tree.links.new(d.outputs[0], t.inputs[0])
-        me.materials.append(a)
-    for poly, c in zip(me.polygons, m.col):
-        poly.material_index = cols.index(c)
+    ca = me.color_attributes.new("corner", "BYTE_COLOR", "CORNER")
+    for poly, c, q in zip(me.polygons, m.col, m.q):
+        for li in poly.loop_indices:
+            ca.data[li].color_srgb = (*(v / 255 for v in c), 1)
+    a = bpy.data.materials.new(o["name"])
+    a.use_nodes = True
+    n = a.node_tree.nodes
+    n.clear()
+    v, d, t = n.new("ShaderNodeVertexColor"), n.new("ShaderNodeBsdfDiffuse"), n.new("ShaderNodeOutputMaterial")
+    v.layer_name = "corner"
+    a.node_tree.links.new(v.outputs[0], d.inputs[0])
+    a.node_tree.links.new(d.outputs[0], t.inputs[0])
+    me.materials.append(a)
     me.shade_flat()
     ob = bpy.data.objects.new(me.name, me)
     for b in BONES:
@@ -187,7 +186,7 @@ def one(make, quick=False):
         bpy.ops.export_scene.gltf(filepath=str(OUT / (n + ".glb")), use_selection=True, export_yup=True)
         sc["about"] = "Ringside: %s" % o["title"]
         bpy.ops.wm.save_as_mainfile(filepath=str(OUT / (n + ".blend")), compress=True)
-    print("%s: %d vertices, %d polygons, %d colours" % (o["title"], len(m.v), len(m.q), len(set(m.col))))
+    print("%s: %d vertices, %d triangles, %d colours" % (o["title"], len(m.v), len(m.q), len(set(m.col))))
 
 
 if __name__ == "__main__":
